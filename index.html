@@ -958,8 +958,12 @@ textarea{resize:vertical;min-height:50px;}
       <div class="FE"><input type="number" id="IFO-acum" placeholder="Ej: 50000" min="0" step="0.5"><button class="BTN BS" style="width:auto;padding:9px 16px;margin-top:0;" onclick="saveFoAcum()">Guardar</button></div>
     </div>
     <div class="CD">
-      <div class="CT">Movimientos del Fondo<div class="AB" id="FO-del-bar" style="display:none;margin-bottom:0;"><button class="BA ds" onclick="delFoSel()">Eliminar Sel.</button><button class="BA da" onclick="delFoTodo()">Borrar Todo</button></div></div>
-      <div id="LFO"><div class="EM"><span class="bg">📊</span>Sin movimientos aún</div></div>
+      <!-- Plegado por defecto: con el tiempo la lista crece y llenaba la pantalla -->
+      <div class="CT" id="FO-mov-hd" onclick="toggleFoMov()" style="cursor:pointer;user-select:none;margin-bottom:0;"><span>Movimientos del Fondo <span id="FO-mov-n" style="font-size:13px;color:var(--t3);"></span></span><span id="FO-mov-chv" style="font-size:13px;color:var(--t3);transition:transform .2s;">▼</span></div>
+      <div id="FO-mov-body" style="display:none;margin-top:.9rem;">
+        <div class="AB" id="FO-del-bar" style="display:none;"><button class="BA ds" onclick="delFoSel()">Eliminar Sel.</button><button class="BA da" onclick="delFoTodo()">Borrar Todo</button></div>
+        <div id="LFO"><div class="EM"><span class="bg">📊</span>Sin movimientos aún</div></div>
+      </div>
     </div>
     <div class="CD"><div class="CT">Totales Acumulados</div><div class="RF" id="FACUM"></div></div>
   </div>
@@ -3727,6 +3731,7 @@ let ajusteSigno='+';
 // (menú de Ajustes, ~línea 5111) y como se define después pisaba a estas → los botones
 // + Agregar / − Restar del Fondo dejaban de hacer nada. No volver a llamarlas abrirAjuste.
 function abrirAjusteFondo(signo){ajusteSigno=signo;document.getElementById('FO-ajuste-panel').style.display='block';document.getElementById('FO-ajuste-titulo').textContent=signo==='+'?'Agregar al Fondo':'Restar del Fondo';document.getElementById('FO-btn-guardar-ajuste').style.background=signo==='+'?'linear-gradient(135deg,#1a5276,#2e86c1)':'var(--r)';document.getElementById('FO-monto-ajuste').value='';document.getElementById('FO-desc-ajuste').value='';document.getElementById('FO-monto-ajuste').focus();}
+function toggleFoMov(){const b=document.getElementById('FO-mov-body'),open=b.style.display==='none';b.style.display=open?'block':'none';document.getElementById('FO-mov-chv').style.transform=open?'rotate(180deg)':'';}
 function cerrarAjusteFondo(){document.getElementById('FO-ajuste-panel').style.display='none';}
 async function guardarAjuste(){
   const monto=parseFloat(document.getElementById('FO-monto-ajuste').value),desc=document.getElementById('FO-desc-ajuste').value.trim();
@@ -3754,6 +3759,7 @@ async function loadFo(){
   const {data:mv}=await sb.from('fondo_movimientos').select('*').eq('banquero_id',bIdFL).order('created_at',{ascending:false});
   const movs=mv||[];
   const divLFO=document.getElementById('LFO');
+  document.getElementById('FO-mov-n').textContent=movs.length?'('+movs.length+')':'';
   if(!movs.length)divLFO.innerHTML='<div class="EM"><span class="bg">📊</span>Sin movimientos aún</div>';
   else divLFO.innerHTML=movs.map(m=>{const pos=parseFloat(m.monto)>=0;const f=fmtFCorta(m.fecha);return`<div class="GI"><input type="checkbox" class="JCK fo-chk" data-id="${m.id}" style="flex-shrink:0;"><div style="flex:1;margin-left:8px;"><div class="GF">${f} · ${esc(m.descripcion||m.tipo)}</div><div class="GD">${esc(m.tipo)}</div></div><div style="text-align:right;"><div class="GV ${pos?'p':'n'}">${pos?'+':''}${parseFloat(m.monto).toFixed(2)} CUP</div></div></div>`;}).join('');
   const {data:rrAll}=await sb.from('resultados').select('*').eq('banquero_id',bIdFL);const arr=rrAll||[];
