@@ -228,7 +228,7 @@ textarea{resize:vertical;min-height:50px;}
     </div>
     <div id="campo-email" style="display:none;">
       <label>Email</label>
-      <input type="email" id="IP-email" placeholder="tu@email.com" onkeydown="if(event.key==='Enter')login()">
+      <input type="email" id="IP-email" name="email" autocomplete="username" placeholder="tu@email.com" onkeydown="if(event.key==='Enter')login()">
     </div>
     <div id="campo-codigo" style="display:none;">
       <label>Código de banca</label>
@@ -239,7 +239,7 @@ textarea{resize:vertical;min-height:50px;}
       <input type="text" id="IP-usuario" placeholder="tu usuario..." autocomplete="username" oninput="this.value=this.value.toLowerCase().replace(/\s/g,'')" onkeydown="if(event.key==='Enter')login()">
     </div>
     <label>Contraseña</label>
-    <input type="password" id="IP0" placeholder="Contraseña..." onkeydown="if(event.key==='Enter')login()">
+    <input type="password" id="IP0" name="password" autocomplete="current-password" placeholder="Contraseña..." onkeydown="if(event.key==='Enter')login()">
     <button class="BTN BP" id="BTN-LOGIN" onclick="login()" style="font-size:17px;">Entrar</button>
     <div id="LE" style="display:none;margin-top:9px;text-align:center;font-size:12px;color:var(--rc);">Usuario o contraseña incorrectos</div>
     <div id="link-registro" style="display:none;text-align:center;margin-top:14px;">
@@ -1356,7 +1356,9 @@ function selR(r){
   document.getElementById('campo-email').style.display=r==='admin'?'block':'none';
   document.getElementById('campo-codigo').style.display=r==='recolector'?'block':'none';
   document.getElementById('campo-usuario').style.display=r==='recolector'?'block':'none';
-  if(r==='recolector'){const _c=document.getElementById('IP-codigo');if(_c&&!_c.value)_c.value=localStorage.getItem('b_reccod')||'';}
+  if(r==='recolector'){const _c=document.getElementById('IP-codigo');if(_c&&!_c.value)_c.value=localStorage.getItem('b_reccod')||'';
+    const _u=document.getElementById('IP-usuario');if(_u&&!_u.value)try{_u.value=localStorage.getItem('b_ult_usr')||'';}catch{}}
+  if(r==='admin'){const _e=document.getElementById('IP-email');if(_e&&!_e.value)try{_e.value=localStorage.getItem('b_ult_email')||'';}catch{}}
   document.getElementById('link-registro').style.display=r==='admin'?'block':'none';
   document.getElementById('link-olvide').style.display=r==='admin'?'block':'none';
   const lor=document.getElementById('link-olvide-rec');
@@ -1519,6 +1521,7 @@ async function login(){
         await sb.schema('banca').from('banqueros').insert({id:data.user.id,email,nombre:nom});
       }
     }catch{}
+    try{localStorage.setItem('b_ult_email',email);}catch{}
     audit('LOGIN_BANQUERO',{email});
     sS('admin');
     startApp('admin');
@@ -1550,6 +1553,7 @@ async function login(){
     localStorage.setItem('b_reccod',codigo);
     localStorage.setItem('b_recbid',recData.banquero_id||'');
     localStorage.setItem('b_rec_sesion_noche',recData.sesion_noche?'true':'false');
+    try{localStorage.setItem('b_ult_usr',usuario);}catch{}
     audit('LOGIN_RECOLECTOR',{username:usuario,nombre:recData.nombre},recData.id);
     sS('recolector');
     startApp('recolector');
