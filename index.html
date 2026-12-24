@@ -956,8 +956,12 @@ textarea{resize:vertical;min-height:50px;}
       <div class="CT">Configuración del Fondo</div>
       <label>Fondo inicial (capital de arranque)</label>
       <div class="FE"><input type="number" id="IFO" placeholder="Ej: 10000" min="0" step="0.5"><button class="BTN BS" style="width:auto;padding:9px 16px;margin-top:0;" onclick="saveFoBase()">Guardar</button></div>
+      <!-- Solo para quien ya llevaba el negocio antes de la app: oculto si está en 0 (cuentas nuevas) -->
+      <div id="FO-acum-box">
       <label style="margin-top:14px;">Ganancias acumuladas antes del sistema</label>
       <div class="FE"><input type="number" id="IFO-acum" placeholder="Ej: 50000" min="0" step="0.5"><button class="BTN BS" style="width:auto;padding:9px 16px;margin-top:0;" onclick="saveFoAcum()">Guardar</button></div>
+      </div>
+      <div id="FO-acum-link" style="display:none;margin-top:10px;"><a href="#" onclick="event.preventDefault();document.getElementById('FO-acum-box').style.display='block';this.parentElement.style.display='none';" style="font-size:11px;color:var(--t3);">¿Ya tenías ganancias antes de usar la app?</a></div>
       <label style="margin-top:14px;">Inicio del negocio <span style="font-size:9px;color:var(--t3);">(opcional · sale en el resumen de WhatsApp; vacío = fecha de tu primer cierre en la app)</span></label>
       <div class="FE"><input type="date" id="IFO-inicio"><button class="BTN BS" style="width:auto;padding:9px 16px;margin-top:0;" onclick="saveInicioNeg()">Guardar</button></div>
     </div>
@@ -3877,6 +3881,10 @@ async function loadFo(){
   document.getElementById('FONN').textContent=r.nuevo.toFixed(2)+' CUP';
   document.getElementById('IFO').placeholder='Actual: '+r.base.toFixed(2);
   document.getElementById('IFO-acum').placeholder='Actual: '+r.acumPrev.toFixed(2);
+  // Acumulado previo: solo visible si la banca ya lo usa (>0). Cuentas nuevas: oculto + enlace para mostrarlo.
+  {const usa=r.acumPrev>0,bx=document.getElementById('FO-acum-box'),lk=document.getElementById('FO-acum-link'),tile=document.getElementById('FO-acum')?.parentElement;
+   if(bx)bx.style.display=usa?'block':'none';if(lk)lk.style.display=usa?'none':'block';
+   if(tile){tile.style.display=usa?'':'none';tile.parentElement.style.gridTemplateColumns=usa?'':'repeat(2,1fr)';}}
   try{const bIdIN=await getBID();const {data:cin}=await sb.from('clientes').select('ultimo').eq('nombre','__INICIO_NEG__').eq('banquero_id',bIdIN).maybeSingle();const ii=document.getElementById('IFO-inicio');if(ii)ii.value=(cin?.ultimo||'').slice(0,10);}catch{}
   // Cargar límite actual (getLimite ya activa el panel correcto y puebla los campos)
   await getLimite();
@@ -3891,7 +3899,7 @@ async function loadFo(){
   const tR=fx(arr.reduce((s,x)=>s+parseFloat(x.total_rec||0),0)),tP=fx(arr.reduce((s,x)=>s+parseFloat(x.total_premios||0),0)),tC=fx(arr.reduce((s,x)=>s+parseFloat(x.comision_rec||0),0)),tG=fx(arr.reduce((s,x)=>s+parseFloat(x.ganancia_banquero||0),0));
   document.getElementById('FACUM').innerHTML=
     '<div class="RR azul"><span>Fondo inicial</span><span>'+r.base.toFixed(2)+' CUP</span></div>'+
-    '<div class="RR azul"><span>Acumulado previo</span><span>'+r.acumPrev.toFixed(2)+' CUP</span></div>'+
+    (r.acumPrev>0?'<div class="RR azul"><span>Acumulado previo</span><span>'+r.acumPrev.toFixed(2)+' CUP</span></div>':'')+
     '<div class="RR"><span>Días cerrados</span><span>'+arr.length+'</span></div>'+
     '<div class="RR"><span>Total recolectado</span><span>'+tR.toFixed(2)+' CUP</span></div>'+
     '<div class="RR cm"><span>Total comisiones pagadas</span><span>'+tC.toFixed(2)+' CUP</span></div>'+
