@@ -440,17 +440,18 @@ textarea{resize:vertical;min-height:50px;}
         </div>
         <div id="FECHA-REG-AVISO" style="display:none;margin-top:6px;font-size:10px;color:var(--rc);"></div>
       </div>
+      <!-- Selector recolector (solo admin): va primero; si se elige uno, el cliente = su nombre -->
+      <div id="ADMIN-REC-SEL" style="display:none;">
+        <label>Registrar como recolector <span style="font-size:9px;color:var(--t3);">(opcional)</span></label>
+        <select id="SEL-REC-ADM" onchange="marcarSelRec()" style="width:100%;padding:9px 13px;border-radius:8px;border:1px solid var(--br);background:var(--b3);color:var(--tx);font-size:13px;font-family:'Syne';">
+          <option value="">👑 Admin (sin recolector)</option>
+        </select>
+        <div id="SEL-REC-NOTA" style="display:none;font-size:10px;color:var(--dc);margin-top:3px;">📋 Todas las jugadas se acumulan a nombre de este recolector</div>
+      </div>
       <label>Cliente</label>
       <div class="AW">
         <input type="text" id="IC" placeholder="Nombre del cliente..." autocomplete="off" oninput="doAC(this);if(modoActual==='texto')parsearTexto();" onkeydown="acK(event)">
         <div class="AL" id="ACL"></div>
-      </div>
-      <!-- Selector recolector (solo admin) -->
-      <div id="ADMIN-REC-SEL" style="display:none;">
-        <label>Registrar como recolector <span style="font-size:9px;color:var(--t3);">(opcional)</span></label>
-        <select id="SEL-REC-ADM" style="width:100%;padding:9px 13px;border-radius:8px;border:1px solid var(--br);background:var(--b3);color:var(--tx);font-size:13px;font-family:'Syne';">
-          <option value="">👑 Admin (sin recolector)</option>
-        </select>
       </div>
       <label>Modo de registro</label>
       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;margin-bottom:2px;">
@@ -2171,9 +2172,9 @@ async function insertarTexto(cerrado){
   if(!jugadas.length)return toast('No hay jugadas válidas',true);
   try{await insertarJugadas(cli,jugadas,cerrado);}catch(e){return toast('Error: '+e.message,true);}
   limpiarModo('texto');
-  document.getElementById('IC').value='';
+  document.getElementById('IC').value='';marcarSelRec();
   document.getElementById('ACL').classList.remove('on');
-  toast('✓ '+cli+' · '+jugadas.length+' jugadas registradas');
+  toastReg('✓ '+cli+' · '+jugadas.length+' jugadas registradas');
 }
 
 // ── 📷 LEER FOTO DE JUGADA (OCR via Edge Function recognize-jugada) ──
@@ -2189,7 +2190,7 @@ function modoFoto(btn){
 // Vacía el formulario de registro a mano (cliente + jugadas del modo actual).
 function limpiarFormulario(){
   limpiarModo(modoActual);
-  const ic=document.getElementById('IC');if(ic)ic.value='';
+  const ic=document.getElementById('IC');if(ic)ic.value='';marcarSelRec();
   const acl=document.getElementById('ACL');if(acl)acl.classList.remove('on');
   const stat=document.getElementById('ITX-foto-stat');if(stat){stat.style.display='none';stat.textContent='';}
   toast('Formulario limpio');
@@ -2371,7 +2372,7 @@ async function regJ(){
     const pk=p2(parseInt(pick)),dc=dec||'0';
     try{await insertarJugadas(cli,[{dec:dc,pick:pk,monto}],cerrado);}catch(e){return toast('Error: '+e.message,true);}
     limpiarModo('individual');
-    toast(cerrado?'✓ '+cli+' · Pick '+pk+' · '+monto.toFixed(2)+' CUP (próx.)':'✓ '+cli+' · Pick '+pk+' · '+monto.toFixed(2)+' CUP');
+    toastReg(cerrado?'✓ '+cli+' · Pick '+pk+' · '+monto.toFixed(2)+' CUP (próx.)':'✓ '+cli+' · Pick '+pk+' · '+monto.toFixed(2)+' CUP');
 
   }else if(modoActual==='lista'){
     const nums=parsearNumeros(document.getElementById('IL-nums').value);
@@ -2388,7 +2389,7 @@ async function regJ(){
     }
     try{await insertarJugadas(cli,jugadas,cerrado);}catch(e){return toast('Error: '+e.message,true);}
     limpiarModo('lista');
-    toast(cerrado?'✓ '+cli+' · '+jugadas.length+' jugadas (próx.)':'✓ '+cli+' · '+jugadas.length+' jugadas');
+    toastReg(cerrado?'✓ '+cli+' · '+jugadas.length+' jugadas (próx.)':'✓ '+cli+' · '+jugadas.length+' jugadas');
 
   }else if(modoActual==='linea'){
     const linea=document.getElementById('ILN-linea').value;
@@ -2407,7 +2408,7 @@ async function regJ(){
     }
     try{await insertarJugadas(cli,jugadas,cerrado);}catch(e){return toast('Error: '+e.message,true);}
     limpiarModo('linea');
-    toast(cerrado?'✓ '+cli+' · Línea '+linea+' (próx.)':'✓ '+cli+' · Línea '+linea+' · 10 jugadas');
+    toastReg(cerrado?'✓ '+cli+' · Línea '+linea+' (próx.)':'✓ '+cli+' · Línea '+linea+' · 10 jugadas');
 
   }else if(modoActual==='terminal'){
     const t=document.getElementById('ITM-terminal').value;
@@ -2426,7 +2427,7 @@ async function regJ(){
     }
     try{await insertarJugadas(cli,jugadas,cerrado);}catch(e){return toast('Error: '+e.message,true);}
     limpiarModo('terminal');
-    toast(cerrado?'✓ '+cli+' · Terminal '+t+' (próx.)':'✓ '+cli+' · Terminal '+t+' · 10 jugadas');
+    toastReg(cerrado?'✓ '+cli+' · Terminal '+t+' (próx.)':'✓ '+cli+' · Terminal '+t+' · 10 jugadas');
 
   }else if(modoActual==='parejas'){
     const jugadas=[];
@@ -2441,7 +2442,7 @@ async function regJ(){
     }
     try{await insertarJugadas(cli,jugadas,cerrado);}catch(e){return toast('Error: '+e.message,true);}
     limpiarModo('parejas');
-    toast(cerrado?'✓ '+cli+' · Parejas (próx.)':'✓ '+cli+' · Parejas · 10 jugadas');
+    toastReg(cerrado?'✓ '+cli+' · Parejas (próx.)':'✓ '+cli+' · Parejas · 10 jugadas');
 
   }else if(modoActual==='texto'){
     try{await insertarTexto(cerrado);}catch(e){return toast('Error: '+e.message,true);}
@@ -2449,7 +2450,7 @@ async function regJ(){
     return;
   }
 
-  document.getElementById('IC').value='';
+  document.getElementById('IC').value='';marcarSelRec();
   document.getElementById('ACL').classList.remove('on');
   await loadJ();
 }
@@ -3235,30 +3236,62 @@ async function showResA(num,pick,jj,gan,rec,prem,com,ganB,fechaCierre,sesion){
       (_rcs||[]).forEach(r=>{_recInfo[r.id]={nombre:r.nombre,rate:parseFloat(r.comision)};});
     }catch{}
   }
-  const recComLines=()=>{
-    const porRec={};
-    jj.filter(j=>j.recolector_id).forEach(j=>{
-      if(!porRec[j.recolector_id]){
-        const info=_recInfo[j.recolector_id];
-        porRec[j.recolector_id]={
-          nombre:(info&&info.nombre)||_RC[j.recolector_id]?.nombre||_RC[j.recolector_id]?.username||'Rec',
-          rate:(info&&!isNaN(info.rate))?info.rate:parseFloat(_RC[j.recolector_id]?.comision||COM*100),
-          monto:0
-        };
-      }
-      porRec[j.recolector_id].monto=fx(porRec[j.recolector_id].monto+parseFloat(j.monto));
-    });
-    return Object.values(porRec).map(r=>{
-      const c=fx(r.monto*(r.rate/100));
-      return '<div class="RR" style="padding-left:14px;font-size:11px;color:var(--t3);"><span>'+esc(r.nombre)+' ('+r.rate+'%)</span><span>'+c.toFixed(2)+' CUP</span></div>';
-    }).join('');
+  // Agrupar por recolector ('_d' = directo del banquero): recogido, comisión, premios, neto.
+  // Tasa con la MISMA regla que cerrar_sesion (0/NULL → 15%) para que cuadre con el servidor.
+  const porRec={};
+  jj.forEach(j=>{
+    const k=j.recolector_id||'_d';
+    if(!porRec[k]){
+      const info=_recInfo[k];
+      const rate=k==='_d'?0:((info&&!isNaN(info.rate))?info.rate:parseFloat(_RC[k]?.comision));
+      porRec[k]={
+        nombre:k==='_d'?'Directo (sin recolector)':((info&&info.nombre)||_RC[k]?.nombre||_RC[k]?.username||'Rec'),
+        rate:k==='_d'?0:((!isNaN(rate)&&rate>0)?rate:15),
+        monto:0,prem:0
+      };
+    }
+    porRec[k].monto=fx(porRec[k].monto+parseFloat(j.monto));
+    if(j.pick===pick)porRec[k].prem=fx(porRec[k].prem+parseFloat(j.monto)*PAGO);
+  });
+  const _grp=Object.entries(porRec).map(([k,r])=>{r.k=k;r.com=fx(r.monto*(r.rate/100));r.neto=fx(r.monto-r.com-r.prem);return r;});
+  // Blindaje: si la suma por recolector no cuadra con el cierre del servidor, mostrar solo comisiones
+  const _cuadra=Math.abs(_grp.reduce((s,r)=>s+r.prem,0)-prem)<0.05&&Math.abs(_grp.reduce((s,r)=>s+r.com,0)-com)<0.05;
+  const _recs=_grp.filter(r=>r.k!=='_d');
+  const recComLines=()=>_recs.map(r=>'<div class="RR" style="padding-left:14px;font-size:11px;color:var(--t3);"><span>'+esc(r.nombre)+' ('+r.rate+'%)</span><span>'+r.com.toFixed(2)+' CUP</span></div>').join('');
+  // Una tarjeta por recolector: Vendió / Comisión / Premios / Al fondo (+ o −). La suma de "Al fondo" = ganancia del banquero.
+  const porRecHTML=()=>{
+    if(!_recs.length||!_cuadra)return '';
+    const sg=v=>(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(2);
+    const cel=(lbl,val,col)=>'<div><div style="font-size:9px;color:var(--t3);text-transform:uppercase;letter-spacing:.5px;">'+lbl+'</div><div style="font-size:13px;font-weight:700;color:'+col+';">'+val+'</div></div>';
+    const tot=fx(_grp.reduce((s,r)=>s+r.neto,0));
+    return '<div style="font-family:\'Bebas Neue\';font-size:15px;letter-spacing:2px;color:var(--d);margin:1rem 0 .4rem;">👥 Cuenta por recolector</div>'+
+      _recs.concat(_grp.filter(r=>r.k==='_d')).map(r=>{
+        const d=r.k==='_d';
+        return '<div style="background:var(--b3);border:1px solid var(--br);border-left:3px solid '+(r.neto>=0?'var(--vc)':'var(--rc)')+';border-radius:8px;padding:8px 10px;margin-bottom:8px;">'+
+          '<div style="font-size:14px;font-weight:700;color:var(--tx);margin-bottom:6px;">'+(d?'👑 ':'📋 ')+esc(r.nombre)+(d?'':' <span style="font-size:10px;color:var(--t3);font-weight:400;">· '+r.rate+'%</span>')+'</div>'+
+          '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px;">'+
+            cel('Vendió',r.monto.toFixed(2),'var(--tx)')+
+            cel('Comisión',d?'—':'−'+r.com.toFixed(2),'var(--t2)')+
+            cel('Premios',r.prem?'−'+r.prem.toFixed(2):'0.00',r.prem?'var(--rc)':'var(--t2)')+
+            cel('Al fondo',sg(r.neto),r.neto>=0?'var(--vc)':'var(--rc)')+
+          '</div>'+
+          (d?'':'<div id="RPR-w-'+r.k+'" style="font-size:10px;color:var(--t3);margin-top:6px;border-top:1px dashed var(--br);padding-top:5px;">💰 Wallet: …</div>')+
+        '</div>';
+      }).join('')+
+      '<div class="RR '+(tot>=0?'gn':'pr')+'"><span>Total al fondo</span><span>'+sg(tot)+' CUP</span></div>';
   };
   document.getElementById('RFIN').innerHTML=
     '<div class="RR"><span>Total recolectado</span><span>'+rec.toFixed(2)+' CUP</span></div>'+
     '<div class="RR cm"><span>Comisión recolectores</span><span>'+com.toFixed(2)+' CUP</span></div>'+
     recComLines()+
     '<div class="RR"><span>Premios a jugadores</span><span style="color:var(--rc)">- '+prem.toFixed(2)+' CUP</span></div>'+
-    '<div class="RR '+(ganB>=0?'gn':'pr')+'"><span>'+(ganB>=0?'✓ Ganancia Banquero':'⚠ Pérdida Banquero')+'</span><span>'+(ganB>=0?'+':'')+ganB.toFixed(2)+' CUP</span></div>';
+    '<div class="RR '+(ganB>=0?'gn':'pr')+'"><span>'+(ganB>=0?'✓ Ganancia Banquero':'⚠ Pérdida Banquero')+'</span><span>'+(ganB>=0?'+':'')+ganB.toFixed(2)+' CUP</span></div>'+
+    porRecHTML();
+  // Saldo actual del Wallet de cada recolector (su fondo acumulado: ventas − comisión − premios − entregas + recargas)
+  if(rol==='admin'&&_cuadra)_recs.forEach(async r=>{
+    try{const s=await calcWalletSaldo(r.k);const el=document.getElementById('RPR-w-'+r.k);
+      if(el)el.innerHTML='💰 Wallet de '+esc(r.nombre)+' (acumulado): <b style="color:var(--dc);">'+s.toFixed(2)+' CUP</b>';}catch{}
+  });
   // Botón resumen WhatsApp solo para banquero
   if(rol==='admin'){
     let btn=document.getElementById('BTN-WA-RESUMEN');
@@ -4662,6 +4695,33 @@ function getRecIdParaInsertar(){
   return sel&&sel.value?sel.value:null;
 }
 
+// Selector con recolector elegido = resaltado en dorado, y el cliente queda fijo con su nombre
+// (el banquero solo lleva la cuenta del recolector; el detalle por cliente lo tiene el recolector).
+function marcarSelRec(){
+  const sel=document.getElementById('SEL-REC-ADM');if(!sel||rol!=='admin')return;
+  const on=!!sel.value;
+  sel.style.borderColor=on?'var(--d)':'var(--br)';
+  sel.style.color=on?'var(--dc)':'var(--tx)';
+  sel.style.fontWeight=on?'700':'400';
+  const nota=document.getElementById('SEL-REC-NOTA');if(nota)nota.style.display=on?'block':'none';
+  const ic=document.getElementById('IC');if(!ic)return;
+  if(on){
+    ic.value=String(_RC[sel.value]?.nombre||_RC[sel.value]?.username||'').toUpperCase();
+    ic.readOnly=true;ic.style.color='var(--dc)';ic.style.fontWeight='700';
+    const acl=document.getElementById('ACL');if(acl)acl.classList.remove('on');
+  }else if(ic.readOnly){
+    ic.value='';ic.readOnly=false;ic.style.color='';ic.style.fontWeight='';
+  }
+  if(modoActual==='texto')parsearTexto();
+}
+// Sufijo del aviso de registro (solo admin): a nombre de quién quedaron las jugadas
+function _aRec(){
+  if(rol!=='admin')return '';
+  const id=getRecIdParaInsertar();
+  return id?' → 📋 '+(_RC[id]?.nombre||_RC[id]?.username||'recolector'):' → directo';
+}
+function toastReg(msg){toast(msg+_aRec());}
+
 // ── CARGAR RECOLECTORES PARA SELECTOR DE REGISTRO (admin) ──
 async function cargarRecsParaRegistro(){
   const sel=document.getElementById('SEL-REC-ADM');
@@ -4686,6 +4746,7 @@ async function cargarRecsParaRegistro(){
     });
     // Cache persistente para que el admin reactive noche aun antes de que _RC cargue (cross-reload)
     try{localStorage.setItem('b_hay_noche',hayNoche?'1':'0');}catch{}
+    marcarSelRec();
   }catch(e){console.warn('Error cargando recolectores para registro',e);}
 }
 
