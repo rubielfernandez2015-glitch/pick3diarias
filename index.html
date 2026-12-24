@@ -730,6 +730,7 @@ textarea{resize:vertical;min-height:50px;}
     <button onclick="abrirAjuste('corte')" style="background:var(--b3);border:1px solid var(--br);border-radius:10px;padding:16px 8px;color:var(--tx);font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;line-height:1.4;"><span style="font-size:22px;">⏰</span><br>Restricción de cierre</button>
     <button onclick="abrirAjuste('peligro')" style="background:var(--b3);border:1px solid rgba(192,57,43,.4);border-radius:10px;padding:16px 8px;color:var(--rc);font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;line-height:1.4;"><span style="font-size:22px;">🗑️</span><br>Zona de peligro</button>
   </div>
+  <button onclick="abrirGuia()" style="width:100%;margin-top:8px;background:linear-gradient(180deg,rgba(201,162,39,.12),transparent);border:1px solid rgba(201,162,39,.5);border-radius:10px;padding:14px 8px;color:var(--dc);font-size:13px;font-weight:700;cursor:pointer;font-family:inherit;">📘 Guía de inicio · paso a paso</button>
 
   </div><!-- /AJ-menu -->
 
@@ -1617,7 +1618,7 @@ async function startApp(r){
   if(btnCP)btnCP.style.display=rol==='recolector'?'inline-block':'none';
   const adminRecSel=document.getElementById('ADMIN-REC-SEL');
   if(adminRecSel)adminRecSel.style.display=rol==='admin'?'block':'none';
-  if(rol==='admin')setTimeout(async()=>{await cargarRecsParaRegistro();await detectarSesionActiva();await refrescarCorteActivo();iniciarScheduler();if(typeof loadJ==='function')loadJ();setTimeout(verificarCorteRegistro,800);},1200);
+  if(rol==='admin')setTimeout(async()=>{await cargarRecsParaRegistro();await detectarSesionActiva();await refrescarCorteActivo();iniciarScheduler();if(typeof loadJ==='function')loadJ();setTimeout(verificarCorteRegistro,800);setTimeout(guiaAuto,1800);},1200);
   if(rol==='recolector')setTimeout(async()=>{await detectarSesionActiva();await refrescarCorteActivo();setTimeout(verificarCorteRegistro,800);},1200);
   buildTabs();tick();setInterval(tick,1000);
   if(rol==='admin'){setTimeout(async()=>{await getBID();loadResumen();},500);}
@@ -3909,6 +3910,147 @@ async function comRecPorDia(){
     const m={};(data||[]).forEach(f=>{m[f.fecha]=fx((m[f.fecha]||0)+parseFloat(f.comision||0));});return m;
   }catch{return null;}
 }
+// ── GUÍA DE PRIMEROS PASOS (banquero) · mismo formato que la de Karma Bar ──
+// Obligatoria la primera vez. En 📊 Resumen se muestran SOLO los pasos, en orden: hechos ✓, el de ahora con un
+// botón dorado que lleva directo, los siguientes 🔒. En las demás pantallas, una franja ARRIBA dice el paso de
+// ahora (si ya está en esa pantalla, qué tocar; si no, "Ir →"). Cada paso se marca solo con los datos de SU banca;
+// al completarlo avisa el siguiente y sube arriba. Al final: "🎉 Tu banca está configurada" → Listo.
+// Se guarda en clientes: __GUIA_VISTA__ (terminada) y __GUIA__ (respuestas: sin recolectores / solo día).
+// Vale en cualquier teléfono. Reabrir: ⚙️ Ajustes → 📘 Guía de inicio.
+let _guia=null;// {bId,nombre,resp:{},est:[bool],ult:id}
+function pasosGuia(){
+  const r=_guia?.resp||{};
+  return [
+    {id:'fondo',ico:'💰',titulo:'Configura tu fondo',tab:'fondo',
+      texto:'Escribe tu <b>Fondo inicial</b> (el dinero con el que arrancas la banca) y toca <b>Guardar</b>.'},
+    {id:'rec',ico:'👥',titulo:'Agrega tus recolectores',tab:'recolectores',alt:{txt:'No trabajo con recolectores',k:'sinRec'},
+      texto:'En <b>+ Nuevo Recolector</b> pon nombre y <b>%</b>. Si tú anotas sus jugadas, marca <b>📋 No usará la app</b>. Si ya tiene dinero tuyo, ponlo en <b>Fondo inicial</b>. Si este recolector trabaja también la <b>Noche</b>, marca <b>🌙 Trabaja sesión noche</b>. Toca <b>Crear Recolector</b>.'},
+    {id:'noche',ico:'🌙',titulo:'¿Juegas también la Noche?',btn:'🌙 Sí, juego Noche →',tab:'recolectores',ancla:'lista-recolectores',alt:{txt:'Solo juego Día',k:'soloDia'},oculto:!!r.sinRec,
+      texto:'La Noche <b>no se activa en tu cuenta</b>, sino <b>en cada recolector</b>. En la lista de tu equipo toca <b>Editar</b> en cada recolector que trabaje la Noche, marca <b>🌙 Trabaja sesión noche</b> y guarda. Así podrás registrar las <b>2 sesiones del día</b> (Día y Noche). Si solo juegas Día, toca <b>Solo juego Día</b>.'},
+    {id:'modo',ico:'🎯',titulo:'Elige cómo se pone el número',tab:'ajustes',aj:'resultado',
+      texto:'Elige <b>automático</b> (la app busca el número de Florida sola) o <b>manual</b> (lo pones tú) y guarda.'},
+    {id:'jug',ico:'📝',titulo:'Registra tus primeras jugadas',tab:'registrar',
+      texto:'Arriba elige el <b>recolector</b> (el cliente queda con su nombre) y anota por <b>Foto</b>, <b>Texto</b> (pega el WhatsApp) o a mano. Para clientes tuyos deja <b>👑 Admin</b>.'},
+    {id:'res',ico:'🏁',titulo:'Aplica el número del sorteo',tab:'resultado',
+      texto:'Cuando salga el número, aplícalo aquí. Verás la <b>Cuenta por recolector</b> y podrás copiar el <b>Resumen para WhatsApp</b>.'}
+  ].filter(p=>!p.oculto);
+}
+async function estadoGuia(){
+  const b=_guia.bId,r=_guia.resp,c=async q=>{try{const {count}=await q;return count||0;}catch{return 0;}};
+  const [fb,nRec,nNoche,nAj,nJ,nR]=await Promise.all([
+    sb.from('clientes').select('ultimo').eq('nombre','__FONDO_BASE__').eq('banquero_id',b).maybeSingle().then(x=>x.data,()=>null),
+    c(sb.schema('banca').from('recolectores').select('id',{count:'exact',head:true}).eq('banquero_id',b)),
+    c(sb.schema('banca').from('recolectores').select('id',{count:'exact',head:true}).eq('banquero_id',b).eq('activo',true).eq('sesion_noche',true)),
+    c(sb.from('banquero_ajustes').select('banquero_id',{count:'exact',head:true}).eq('banquero_id',b)),
+    c(sb.from('jugadas').select('id',{count:'exact',head:true}).eq('banquero_id',b)),
+    c(sb.from('resultados').select('fecha',{count:'exact',head:true}).eq('banquero_id',b))
+  ]);
+  return {fondo:parseFloat(fb?.ultimo||0)>0,rec:nRec>0||!!r.sinRec,noche:nNoche>0||!!r.soloDia,modo:nAj>0,jug:nJ>0,res:nR>0};
+}
+const guiaActiva=()=>!!_guia&&rol==='admin';
+async function guiaAuto(){
+  if(rol!=='admin')return;
+  try{const bId=await getBID();if(!bId)return;
+    const {data}=await sb.from('clientes').select('ultimo').eq('nombre','__GUIA_VISTA__').eq('banquero_id',bId).maybeSingle();
+    if(!data)await abrirGuia();
+  }catch(e){console.warn('guiaAuto',e);}
+}
+async function abrirGuia(){
+  const bId=await getBID();if(!bId)return;
+  let nombre='',resp={};
+  try{const {data}=await sb.schema('banca').from('banqueros').select('nombre').eq('id',bId).maybeSingle();nombre=(data?.nombre||'').trim().split(/\s+/)[0]||'';}catch{}
+  try{const {data}=await sb.from('clientes').select('ultimo').eq('nombre','__GUIA__').eq('banquero_id',bId).maybeSingle();resp=JSON.parse(data?.ultimo||'{}')||{};}catch{}
+  if(_guia?.timer)clearInterval(_guia.timer);
+  _guia={bId,nombre,resp,est:null,ult:null,timer:null};
+  await guiaRefrescar();
+  _guia.timer=setInterval(guiaRefrescar,4000);
+  const b=document.querySelector('.TB[onclick*="\'resumen\'"]');if(b)b.click();
+}
+async function guiaRefrescar(){
+  if(!guiaActiva())return;
+  try{_guia.est=await estadoGuia();}catch{return;}
+  const ps=pasosGuia(),i=ps.findIndex(p=>!_guia.est[p.id]),p=ps[i];
+  const id=p?p.id:'fin';
+  if(_guia.ult&&_guia.ult!==id){
+    toast(p?'✓ Paso hecho. Ahora: '+p.titulo:'🎉 Último paso hecho: tu banca está configurada');
+    try{window.scrollTo(0,0);}catch{}
+  }
+  _guia.ult=id;
+  guiaPintar();
+}
+async function guiaResp(k){
+  _guia.resp[k]=true;
+  try{await sb.from('clientes').upsert({nombre:'__GUIA__',ultimo:JSON.stringify(_guia.resp),banquero_id:_guia.bId},{onConflict:'nombre,banquero_id'});}catch{}
+  guiaRefrescar();
+}
+function guiaIr(){
+  const ps=pasosGuia(),p=ps.find(x=>!_guia.est?.[x.id]);if(!p)return;
+  const b=document.querySelector('.TB[onclick*="\''+p.tab+'\'"]');if(b)b.click();
+  if(p.aj)setTimeout(()=>{try{abrirAjuste(p.aj);}catch{}},500);
+  if(p.ancla)setTimeout(()=>{document.getElementById(p.ancla)?.scrollIntoView({behavior:'smooth',block:'start'});},700);
+  else try{window.scrollTo(0,0);}catch{}
+}
+async function terminarGuia(){
+  try{await sb.from('clientes').upsert({nombre:'__GUIA_VISTA__',ultimo:etHoy(),banquero_id:_guia.bId},{onConflict:'nombre,banquero_id'});}catch{}
+  if(_guia?.timer)clearInterval(_guia.timer);
+  _guia=null;guiaPintar();
+  const b=document.querySelector('.TB[onclick*="\'resumen\'"]');if(b)b.click();
+  toast('🎉 Tu banca está configurada. ¡A trabajar!');
+}
+function guiaPintar(){
+  document.getElementById('GUIA-banner')?.remove();
+  const home=document.getElementById('P-resumen');
+  let gh=document.getElementById('GUIA-home');
+  // Fuera de la guía: Resumen normal
+  if(!guiaActiva()||!_guia.est){
+    if(gh)gh.remove();
+    if(home)[...home.children].forEach(ch=>{if(ch.dataset.guiaOc){ch.style.display='';delete ch.dataset.guiaOc;}});
+    return;
+  }
+  const ps=pasosGuia(),i=ps.findIndex(p=>!_guia.est[p.id]),p=ps[i],n=ps.length,nom=_guia.nombre?esc(_guia.nombre):'';
+  const num=(t,bg,col)=>'<span style="min-width:30px;height:30px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:13px;background:'+bg+';color:'+col+';flex-shrink:0;">'+t+'</span>';
+  const oro='display:block;width:100%;margin-top:10px;background:linear-gradient(135deg,#d4af37,#b8901f);color:#111;border:none;border-radius:10px;padding:13px 10px;font-size:15px;font-weight:800;cursor:pointer;font-family:inherit;';
+  const sec='display:block;width:100%;margin-top:6px;background:none;color:var(--t2);border:1px solid var(--br);border-radius:10px;padding:10px;font-size:13px;cursor:pointer;font-family:inherit;';
+  // 1) Resumen = solo los pasos
+  if(home){
+    [...home.children].forEach(ch=>{if(ch.id!=='GUIA-home'&&!ch.dataset.guiaOc&&ch.style.display!=='none'){ch.dataset.guiaOc='1';ch.style.display='none';}});
+    if(!gh){gh=document.createElement('div');gh.id='GUIA-home';home.prepend(gh);}
+    const filas=ps.map((x,k)=>k<i||i<0
+      ?'<div style="display:flex;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid var(--br);opacity:.75;">'+num('✓','rgba(52,168,83,.25)','var(--vc)')+'<b style="font-size:13px;color:var(--tx);">'+x.titulo+'</b></div>'
+      :k===i
+      ?'<div style="display:flex;gap:10px;padding:12px;margin:8px 0;background:var(--b3);border:1px solid var(--d);border-radius:12px;">'+num(k+1,'var(--d)','#111')+
+        '<div style="flex:1;"><b style="font-size:15px;color:var(--tx);">'+x.ico+' '+x.titulo+'</b><div style="font-size:12px;color:var(--t2);margin-top:4px;line-height:1.5;">'+x.texto+'</div>'+
+        '<button onclick="guiaIr()" style="'+oro+'">'+(x.btn||x.ico+' '+x.titulo+' →')+'</button>'+
+        (x.alt?'<button onclick="guiaResp(\''+x.alt.k+'\')" style="'+sec+'">'+x.alt.txt+'</button>':'')+'</div></div>'
+      :'<div style="display:flex;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid var(--br);opacity:.5;">'+num('🔒','var(--b3)','var(--t3)')+'<span style="font-size:13px;color:var(--t2);">'+x.titulo+'<br><small style="color:var(--t3);">después del paso '+k+'</small></span></div>').join('');
+    gh.innerHTML='<div class="CD" style="border-color:var(--d);">'+
+      (i<0
+        ?'<div style="text-align:center;font-size:40px;">🎉</div><div class="CT" style="text-align:center;">Tu banca está configurada'+(nom?', '+nom:'')+'</div>'+
+         '<div style="font-size:12px;color:var(--t2);text-align:center;margin-bottom:8px;">Gracias por configurar <b>La Bolita</b>. Ya puedes trabajar con todo.</div>'+filas+
+         '<button onclick="terminarGuia()" style="'+oro+'">✓ Listo: ir al inicio</button>'
+        :'<div class="CT" style="margin-bottom:2px;">👋 Bienvenido'+(nom?', '+nom:'')+'</div>'+
+         '<div style="font-size:12px;color:var(--t3);margin-bottom:8px;">Vamos a dejar tu banca lista · <b style="color:var(--tx);">Paso '+(i+1)+' de '+n+'</b> · toca el botón dorado y sigue lo que dice</div>'+
+         '<div style="height:6px;background:var(--b3);border-radius:3px;overflow:hidden;margin-bottom:6px;"><div style="height:100%;width:'+Math.round(i/n*100)+'%;background:var(--d);"></div></div>'+filas+
+         '<div style="font-size:10px;color:var(--t3);text-align:center;margin-top:10px;">Los pasos se marcan solos cuando los completas.</div>')+
+      '</div>';
+  }
+  // 2) Demás pantallas: franja ARRIBA con el paso de ahora
+  const act=document.querySelector('.PNL.on');
+  if(!act||act.id==='P-resumen')return;
+  const aqui=p&&act.id==='P-'+p.tab;
+  const fr=document.createElement('div');fr.id='GUIA-banner';
+  fr.style.cssText='display:flex;gap:10px;align-items:center;background:var(--b3);border:1px solid var(--d);border-radius:12px;padding:10px 12px;margin-bottom:10px;';
+  fr.innerHTML=!p
+    ?num('✓','rgba(52,168,83,.25)','var(--vc)')+'<span style="flex:1;font-size:13px;"><b>🎉 Tu banca está configurada</b><br><small style="color:var(--t3);">Toca Listo para ver el inicio completo.</small></span><button onclick="terminarGuia()" style="background:var(--d);color:#111;border:none;border-radius:8px;padding:8px 12px;font-weight:800;cursor:pointer;">✓ Listo</button>'
+    :num((i+1)+'/'+n,'var(--d)','#111')+'<span style="flex:1;font-size:13px;color:var(--tx);"><b>'+p.ico+' '+p.titulo+'</b>'+(aqui?'<br><small style="color:var(--t2);line-height:1.45;">'+p.texto+'</small>':'')+'</span>'+
+     (aqui?'':'<button onclick="guiaIr()" style="background:var(--d);color:#111;border:none;border-radius:8px;padding:8px 12px;font-weight:800;cursor:pointer;">Ir →</button>')+
+     '<button onclick="guiaPasos()" style="background:none;border:1px solid var(--br);color:var(--t2);border-radius:8px;padding:8px 10px;cursor:pointer;font-size:12px;">Pasos</button>';
+  act.prepend(fr);
+}
+function guiaPasos(){const b=document.querySelector('.TB[onclick*="\'resumen\'"]');if(b)b.click();}
+// Repintar la franja al cambiar de pantalla
+const _showTabSinGuia=showTab;
+showTab=function(id,e){_showTabSinGuia(id,e);if(guiaActiva())setTimeout(guiaPintar,50);};
 // Inicio del negocio por banquero (clave interna __INICIO_NEG__ en clientes, como __FONDO_BASE__). Vacío = se borra.
 async function saveInicioNeg(){const v=document.getElementById('IFO-inicio').value;const bIdIN=await getBID();if(!bIdIN)return toast('Sesión sin banquero',true);const {error}=await sb.from('clientes').upsert({nombre:'__INICIO_NEG__',ultimo:v||'',banquero_id:bIdIN},{onConflict:'nombre,banquero_id'});if(error)return toast('Error: '+error.message,true);toast(v?'✓ Inicio del negocio: '+fmtF(v):'✓ Inicio del negocio borrado (se usará tu primer cierre)');}
 // Línea "Inicio" del resumen: la fecha que puso el banquero, o la de su primer cierre en la app.
@@ -4699,7 +4841,29 @@ function togAudit(id){
 
 async function getDia(fecha){const bId=await getBID();let qD=sb.from('jugadas').select('*').eq('fecha',fecha);if(bId)qD=qD.eq('banquero_id',bId);if(rol==='recolector'&&recId)qD=qD.eq('recolector_id',recId);const {data:jjs}=await qD;const {data:res}=await sb.from('resultados').select('*').eq('fecha',fecha).eq('banquero_id',bId||'').order('sesion',{ascending:true}).limit(1).maybeSingle();const jj=jjs||[];const pick=res?.pick;const gan=pick?jj.filter(j=>j.pick===pick):[];const rec=fx(jj.reduce((s,j)=>s+parseFloat(j.monto),0));const prem=fx(gan.reduce((s,j)=>s+(parseFloat(j.monto)*PAGO),0));// Usar comision del cierre si existe, si no calcular estimado por recolector
 const com=res?.comision_rec!=null?fx(parseFloat(res.comision_rec)):fx(rec*COM);return{jj,gan,rec,prem,com,ganancia:fx(rec-com-prem),res,pick};}
-function txtD(fecha,d,recNombre){const s='─'.repeat(40);const recLin=recNombre?'Recolector: '+recNombre+'\n':'';let t='BANCO DE BOLITA · FLORIDA PICK 3\n'+s+'\nFecha: '+fmtF(fecha)+'\n'+recLin+s+'\nJUGADAS ('+d.jj.length+')\n';if(!d.jj.length)t+='  Sin jugadas\n';else{const _ses=j=>d.dosSes?(j.sesion==='noche'?' Noche':' Día'):'';d.jj.slice().sort((a,b)=>d.dosSes?((a.sesion==='noche')-(b.sesion==='noche')):0).forEach(j=>{t+='  '+j.cliente.padEnd(18)+' Pick '+j.pick+'  '+parseFloat(j.monto).toFixed(2).padStart(8)+' CUP'+_ses(j)+'\n';});}t+=s+'\n';if(d.res){t+='NÚMERO GANADOR: '+d.res.numero+'  (Pick: '+d.pick+')\n'+s+'\n';if(d.gan.length){t+='GANADORES\n';const ag={};d.gan.forEach(j=>{const kg=j.cliente+(d.dosSes?(j.sesion==='noche'?' (Noche)':' (Día)'):'');if(!ag[kg])ag[kg]=[];ag[kg].push(j);});Object.entries(ag).forEach(([n,arr])=>{const p=fx(arr.reduce((s2,j)=>s2+(parseFloat(j.monto)*PAGO),0));t+='  '+n.padEnd(18)+p.toFixed(2).padStart(10)+' CUP\n';});}else t+='GANADORES: Ninguno\n';t+=s+'\nTotal recolectado:       '+d.rec.toFixed(2).padStart(10)+' CUP\nComisión recolector:     '+d.com.toFixed(2).padStart(10)+' CUP\nPremios jugadores:      -'+d.prem.toFixed(2).padStart(10)+' CUP\n'+s+'\n'+(d.ganancia>=0?'GANANCIA BANQUERO:      +':'PÉRDIDA BANQUERO:        ')+d.ganancia.toFixed(2).padStart(10)+' CUP\n'+txtCuentaRec(d.porRec);}else t+='RESULTADO: Pendiente\n'+s+'\nTotal recolectado:       '+d.rec.toFixed(2).padStart(10)+' CUP\n';return t;}
+function txtD1(fecha,d,recNombre){const s='─'.repeat(40);const recLin=recNombre?'Recolector: '+recNombre+'\n':'';let t='BANCO DE BOLITA · FLORIDA PICK 3\n'+s+'\nFecha: '+fmtF(fecha)+'\n'+recLin+s+'\nJUGADAS ('+d.jj.length+')\n';if(!d.jj.length)t+='  Sin jugadas\n';else{const _ses=j=>d.dosSes?(j.sesion==='noche'?' Noche':' Día'):'';d.jj.slice().sort((a,b)=>d.dosSes?((a.sesion==='noche')-(b.sesion==='noche')):0).forEach(j=>{t+='  '+j.cliente.padEnd(18)+' Pick '+j.pick+'  '+parseFloat(j.monto).toFixed(2).padStart(8)+' CUP'+_ses(j)+'\n';});}t+=s+'\n';if(d.res){t+='NÚMERO GANADOR: '+d.res.numero+'  (Pick: '+d.pick+')\n'+s+'\n';if(d.gan.length){t+='GANADORES\n';const ag={};d.gan.forEach(j=>{const kg=j.cliente+(d.dosSes?(j.sesion==='noche'?' (Noche)':' (Día)'):'');if(!ag[kg])ag[kg]=[];ag[kg].push(j);});Object.entries(ag).forEach(([n,arr])=>{const p=fx(arr.reduce((s2,j)=>s2+(parseFloat(j.monto)*PAGO),0));t+='  '+n.padEnd(18)+p.toFixed(2).padStart(10)+' CUP\n';});}else t+='GANADORES: Ninguno\n';t+=s+'\nTotal recolectado:       '+d.rec.toFixed(2).padStart(10)+' CUP\nComisión recolector:     '+d.com.toFixed(2).padStart(10)+' CUP\nPremios jugadores:      -'+d.prem.toFixed(2).padStart(10)+' CUP\n'+s+'\n'+(d.ganancia>=0?'GANANCIA BANQUERO:      +':'PÉRDIDA BANQUERO:        ')+d.ganancia.toFixed(2).padStart(10)+' CUP\n'+txtCuentaRec(d.porRec);}else t+='RESULTADO: Pendiente\n'+s+'\nTotal recolectado:       '+d.rec.toFixed(2).padStart(10)+' CUP\n';return t;}
+
+// Exportar día: con DOS sesiones, cada una completa por separado (jugadas, número, ganadores, totales, cuenta)
+// y al final el total del día. Con una sola sesión, el formato de siempre (txtD1).
+function txtD(fecha,d,recNombre){
+  if(!d||!d.dosSes||!d._ress)return txtD1(fecha,d,recNombre);
+  const s='─'.repeat(40),S='═'.repeat(40),recLin=recNombre?'Recolector: '+recNombre+'\n':'';
+  const head='BANCO DE BOLITA · FLORIDA PICK 3\n'+s+'\nFecha: '+fmtF(fecha)+'\n'+recLin+s+'\n';
+  let t=head,tR=0,tC=0,tP=0,tG=0,pend=[];const ac={};
+  ['dia','noche'].forEach(ses=>{
+    const sub=calcDiaExp(d.jj.filter(j=>(j.sesion||'dia')===ses),d._ress.filter(r=>(r.sesion||'dia')===ses),d._fotos,fecha);
+    sub.dosSes=false;
+    if(!sub.jj.length&&!sub.res)return;
+    let body=txtD1(fecha,sub,recNombre);if(body.startsWith(head))body=body.slice(head.length);
+    t+=S+'\n'+(ses==='noche'?'SESIÓN NOCHE':'SESIÓN DÍA')+'\n'+S+'\n'+body;
+    if(sub.res){tR+=sub.rec;tC+=sub.com;tP+=sub.prem;tG+=sub.ganancia;acCuentaRec(ac,sub.porRec);}
+    else pend.push((ses==='noche'?'Noche':'Día')+': pendiente de resultado ('+sub.rec.toFixed(2)+' CUP vendidos)');
+  });
+  t+=S+'\nTOTAL DEL DÍA'+(pend.length?' (solo sesiones con resultado)':' (Día + Noche)')+'\n'+S+'\n';
+  t+='Total recolectado:       '+fx(tR).toFixed(2).padStart(10)+' CUP\nComisión recolector:     '+fx(tC).toFixed(2).padStart(10)+' CUP\nPremios jugadores:      -'+fx(tP).toFixed(2).padStart(10)+' CUP\n'+s+'\n'+(tG>=0?'GANANCIA BANQUERO:      +':'PÉRDIDA BANQUERO:        ')+fx(tG).toFixed(2).padStart(10)+' CUP\n';
+  pend.forEach(x=>{t+='⏳ '+x+'\n';});
+  return t+txtCuentaRec(ac);
+}
 
 // ── EXPORTAR CON FILTRO DE RECOLECTOR ──
 async function cargarSelExpRec(){
@@ -4744,7 +4908,8 @@ function calcDiaExp(jj,ress,fotos,fecha){
   const com=fx(Object.entries(grp).reduce((s2,[k,m])=>{const [rid,ses]=k.split('|');const f=fotos&&fotos[rid+'|'+fecha+'|'+ses];
     const c=f&&pickSes[ses]!=null?parseFloat(f.comision):m*(_rateSrv(_RC[rid]?.comision)/100);_pr(rid).com=fx(_pr(rid).com+c);return s2+c;},0));
   const res=rs.length?{numero:rs.length===1?rs[0].numero:rs.map(r=>(r.sesion==='noche'?'Noche ':'Día ')+r.numero).join(' · ')}:null;
-  return{jj,gan,rec,prem,com,ganancia:fx(rec-com-prem),res,pick:rs.map(r=>r.pick).join(' / '),porRec,dosSes:rs.length>1};
+  const sesSet=new Set(jj.map(j=>j.sesion||'dia').concat(rs.map(r=>r.sesion||'dia')));
+  return{jj,gan,rec,prem,com,ganancia:fx(rec-com-prem),res,pick:rs.map(r=>r.pick).join(' / '),porRec,dosSes:sesSet.size>1,_ress:rs,_fotos:fotos};
 }
 // Suma la cuenta por recolector de un día (o) en el acumulado (ac)
 function acCuentaRec(ac,o){Object.entries(o||{}).forEach(([k,r])=>{const a=ac[k]=ac[k]||{monto:0,com:0,prem:0};a.monto=fx(a.monto+r.monto);a.com=fx(a.com+r.com);a.prem=fx(a.prem+r.prem);});return ac;}
