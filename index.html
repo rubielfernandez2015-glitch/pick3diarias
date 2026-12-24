@@ -2293,7 +2293,9 @@ async function cambiarFechaReg(){
     return;
   }
   const bIdRF=banqueroId||(await getBID())||'';
-  const {data:res}=await sb.from('resultados').select('numero').eq('fecha',f).eq('banquero_id',bIdRF).maybeSingle();
+  // limit(1): con día+noche hay 2 resultados y maybeSingle() fallaba (null) → dejaba registrar en día cerrado
+  const {data:resL}=await sb.from('resultados').select('numero').eq('fecha',f).eq('banquero_id',bIdRF).order('sesion',{ascending:false}).limit(1);
+  const res=resL&&resL[0];
   if(res){
     aviso.textContent='⚠️ El día '+fmtF(f)+' ya tiene resultado ('+res.numero+'). No se pueden agregar jugadas.';
     aviso.style.display='block';
@@ -2479,7 +2481,7 @@ async function loadJ(){
   if(cerrado){
     const hayNoche=Object.values(_RC).some(r=>r.sesion_noche&&r.activo)
       ||(rol==='recolector'&&(localStorage.getItem('b_rec_sesion_noche')==='true'))
-      ||(rol==='admin'&&localStorage.getItem('b_hay_noche')==='1');
+      ||(rol==='admin'&&localStorage.getItem('b_hay_noche_'+(banqueroId||''))==='1');
     const nocheAbierta=sesionActual==='dia'&&hayNoche&&!window._nocheOk;
     const ambasCerradas=window._diaOk&&window._nocheOk;
     if(nocheAbierta||(sesionActual==='noche'&&!window._nocheOk)){
@@ -2786,8 +2788,8 @@ async function intentarAutoFetch(){
   if(rol!=='admin')return;
   const bIdAF=(await getBID())||'';
   if(!bIdAF)return;
-  const {data:resExiste}=await sb.from('resultados').select('numero').eq('fecha',etHoy()).eq('banquero_id',bIdAF).maybeSingle();
-  if(resExiste)return;
+  const {data:resExL}=await sb.from('resultados').select('numero').eq('fecha',etHoy()).eq('banquero_id',bIdAF).limit(1);
+  if(resExL&&resExL.length)return;
   const et=new Date(new Date().toLocaleString('en-US',{timeZone:'America/New_York'}));
   const minutosDia=et.getHours()*60+et.getMinutes();
   if(minutosDia<13*60+40||minutosDia>15*60)return;
@@ -2851,7 +2853,7 @@ async function verificarHuerfanasPostCierre(){
   if(!res)return;
   // Si hay noche activa → verificar en Supabase si noche ya cerró
   // Usar _RC (cargado de DB) para no depender solo de localStorage b_hay_noche que puede no estar seteado
-  const hayNocheActiva=Object.values(_RC).some(r=>r.sesion_noche&&r.activo)||localStorage.getItem('b_hay_noche')==='1';
+  const hayNocheActiva=Object.values(_RC).some(r=>r.sesion_noche&&r.activo)||localStorage.getItem('b_hay_noche_'+(banqueroId||''))==='1';
   if(hayNocheActiva){
     const{data:resN}=await sb.from('resultados').select('id').eq('fecha',hoy).eq('sesion','noche').eq('banquero_id',bIdH2).maybeSingle();
     if(!resN)return; // Noche abierta → jugadas son legítimas de noche, NO son huérfanas
@@ -3513,6 +3515,7 @@ async function loadHist(){
     // El RPC devuelve UNA fila por cierre y repite total_rec/total_jugadas/comisión del DÍA en
     // cada fila (solo total_prem es por sesión). Por eso colapsamos a UNA fila por día, como admin:
     // rec/jugadas = del día (una fila), premios = suma de las sesiones, detalle desplegado = por sesión.
+    const comRD=await comRecPorDia();// comisión cobrada en cada cierre (migración 06); null → % actual
     const porDiaR={};
     rows.forEach(r=>{(porDiaR[r.dia_cierre]=porDiaR[r.dia_cierre]||[]).push(r);});
     const badgeSes=s=>s==='noche'
@@ -3522,7 +3525,7 @@ async function loadHist(){
       const fr=porDiaR[fecha];
       const rec=fx(parseFloat(fr[0].total_rec||0));// día (repetido por fila) → tomar una
       const prem=fx(fr.reduce((s,x)=>s+parseFloat(x.total_prem||0),0));// premios por sesión → sumar
-      const comI=fx(rec*(com/100));
+      const comI=comRD&&comRD[fecha]!=null?comRD[fecha]:fx(rec*(com/100));
       const totJug=fr[0].total_jugadas;
       const fid=fecha.replace(/-/g,'');
       const fd=fmtFCorta(fecha);
@@ -3814,11 +3817,12 @@ async function loadGR(){
   totalAcum=manualTotal;
   // historial_recolector trae 1 fila por sesión con el vendido del DÍA repetido → colapsar a 1 fila por día
   // (si no, la comisión de los días con día+noche se contaba dos veces). Premios: suma de las sesiones.
+  const comGR=await comRecPorDia();
   const _porDiaGR={};sorted.forEach(r=>{const d=_porDiaGR[r.dia_cierre];if(!d)_porDiaGR[r.dia_cierre]={...r,total_prem:parseFloat(r.total_prem||0)};else d.total_prem=fx(d.total_prem+parseFloat(r.total_prem||0));});
   const itemsJugadas=Object.values(_porDiaGR).sort((a,b)=>a.dia_cierre.localeCompare(b.dia_cierre)).map(r=>{
     const rec=fx(parseFloat(r.total_rec||0));
     const prem=fx(parseFloat(r.total_prem||0));
-    const com=fx(rec*(myComP/100));
+    const com=comGR&&comGR[r.dia_cierre]!=null?comGR[r.dia_cierre]:fx(rec*(myComP/100));
     totalAcum=fx(totalAcum+com);
     const f=fmtFCorta(r.dia_cierre);
     const sesTagGR=sesionMapGR[r.dia_cierre]||'dia';
@@ -3897,6 +3901,14 @@ async function loadFo(){
 }
 
 async function saveFoBase(){const val=parseFloat(document.getElementById('IFO').value);if(isNaN(val)||val<0)return toast('Monto inválido',true);const bIdFB=await getBID();await sb.from('clientes').upsert({nombre:'__FONDO_BASE__',ultimo:val.toFixed(2),banquero_id:bIdFB},{onConflict:'nombre,banquero_id'});document.getElementById('IFO').value='';toast('✓ Fondo inicial: '+val.toFixed(2)+' CUP');await loadFo();}
+// Recolector: comisión REALMENTE cobrada por día (suma de sus fotos de cierre vía token). null si no hay/la RPC no existe.
+async function comRecPorDia(){
+  if(rol!=='recolector'||!recToken)return null;
+  try{const {data,error}=await sb.schema('banca').rpc('recolector_cierres',{p_token:recToken});
+    if(error){_tokenMurio(error);return null;}
+    const m={};(data||[]).forEach(f=>{m[f.fecha]=fx((m[f.fecha]||0)+parseFloat(f.comision||0));});return m;
+  }catch{return null;}
+}
 // Inicio del negocio por banquero (clave interna __INICIO_NEG__ en clientes, como __FONDO_BASE__). Vacío = se borra.
 async function saveInicioNeg(){const v=document.getElementById('IFO-inicio').value;const bIdIN=await getBID();if(!bIdIN)return toast('Sesión sin banquero',true);const {error}=await sb.from('clientes').upsert({nombre:'__INICIO_NEG__',ultimo:v||'',banquero_id:bIdIN},{onConflict:'nombre,banquero_id'});if(error)return toast('Error: '+error.message,true);toast(v?'✓ Inicio del negocio: '+fmtF(v):'✓ Inicio del negocio borrado (se usará tu primer cierre)');}
 // Línea "Inicio" del resumen: la fecha que puso el banquero, o la de su primer cierre en la app.
@@ -4306,17 +4318,21 @@ async function genRec(){
   const pf={};jj.forEach(j=>{if(!pf[j.dia_cierre])pf[j.dia_cierre]=[];pf[j.dia_cierre].push(j);});
   const fechas=Object.keys(pf).sort();
   const bIdRpt=banqueroId||(await getBID())||'';
-  const {data:rr}=await sb.from('resultados').select('fecha,pick,numero').in('fecha',fechas).eq('banquero_id',bIdRpt);
-  const rm={};(rr||[]).forEach(r=>{rm[r.fecha]=r;});
+  const [{data:rr},{data:fotR,error:eFR}]=await Promise.all([sb.from('resultados').select('fecha,sesion,pick,numero').in('fecha',fechas).eq('banquero_id',bIdRpt),
+    sb.schema('banca').from('cierre_recolector').select('fecha,comision').eq('banquero_id',bIdRpt).eq('recolector_id',rid).in('fecha',fechas)]);
+  // Comisión que se cobró en cada cierre (foto); si no hay foto, monto × % actual
+  const comF={};if(!eFR)(fotR||[]).forEach(f=>{comF[f.fecha]=fx((comF[f.fecha]||0)+parseFloat(f.comision||0));});
+  // fecha → {numero(s), pick por sesión}: cada jugada se compara con el número de SU sesión
+  const rm={};(rr||[]).slice().sort((a,b)=>(a.sesion==='noche')-(b.sesion==='noche')).forEach(r=>{const o=rm[r.fecha]=rm[r.fecha]||{ps:{},nums:[]};o.ps[r.sesion||'dia']=r.pick;o.nums.push(r.numero);o.numero=o.nums.join(' · ');o.pick=Object.values(o.ps).join('/');});
   const s='─'.repeat(40);
   let txt='REPORTE RECOLECTOR: '+nombre.toUpperCase()+'\n'+s+'\nComisión: '+com+'%\n'+s+'\n';
   let tR=0,tP=0,tC=0;
   fechas.forEach(fecha=>{
     const fjj=pf[fecha],res=rm[fecha]||{},pick=res.pick||'';
     const rec2=fx(fjj.reduce((s2,j)=>s2+parseFloat(j.monto),0));
-    const gans=pick?fjj.filter(j=>j.pick===pick):[];
+    const gans=res.ps?fjj.filter(j=>{const pk=res.ps[j.sesion||'dia'];return pk!=null&&j.pick===pk;}):[];
     const prem=fx(gans.reduce((s2,j)=>s2+parseFloat(j.monto)*PAGO,0));
-    const comI=fx(rec2*(com/100));
+    const comI=comF[fecha]!=null?comF[fecha]:fx(rec2*(com/100));
     tR+=rec2;tP+=prem;tC+=comI;
     const f=fmtFCorta(fecha);
     txt+=f+' | J:'+fjj.length+' Rec:'+rec2.toFixed(2)+' Prem:'+prem.toFixed(2)+' Com:'+comI.toFixed(2)+(res.numero?' N°:'+res.numero:'')+'\n';
@@ -4526,9 +4542,16 @@ let _revertBusy=false;
 async function revertirCierre(fecha){
   if(_revertBusy){toast('Revirtiendo, espera…');return;}
   if(!fecha) fecha = fechaResultadoActiva || etHoy();
-  const {data:res} = await sb.from('resultados').select('fecha,numero,pick').eq('fecha',fecha).eq('banquero_id',banqueroId).maybeSingle();
-  if(!res){toast('No hay cierre registrado para ese día',true);return;}
-  const conf = confirm('¿Revertir el cierre del ' + fmtF(fecha) + '?\nNúmero: ' + res.numero + '\n\nEsto reabrirá el día para corrección. Las jugadas quedarán pendientes y podrás volver a cerrar.');
+  // Con día+noche hay 2 resultados (antes maybeSingle() fallaba → "No hay cierre" y no se podía revertir).
+  // Si hay 2, se revierte SOLO la noche (la última); con 1 sola sesión, igual que siempre.
+  const {data:resArr} = await sb.from('resultados').select('fecha,numero,pick,sesion').eq('fecha',fecha).eq('banquero_id',banqueroId);
+  if(!resArr||!resArr.length){toast('No hay cierre registrado para ese día',true);return;}
+  const dosSes=resArr.length>1;
+  const res=dosSes?(resArr.find(r=>r.sesion==='noche')||resArr[resArr.length-1]):resArr[0];
+  const sesRev=res.sesion||'dia';
+  const conf = confirm('¿Revertir el cierre del ' + fmtF(fecha) + (dosSes?' · sesión NOCHE':'') + '?\nNúmero: ' + res.numero + '\n\n'
+    + (dosSes?'Solo se reabre la NOCHE. El Día ('+(resArr.find(r=>r!==res)?.numero||'')+') queda cerrado; para revertirlo, vuelve a pulsar Revertir después.\n\n':'')
+    + 'Las jugadas quedarán pendientes y podrás volver a cerrar.');
   if(!conf)return;
   _revertBusy=true;
   const _btnRev=document.querySelector('button[onclick*="revertirCierre"]');
@@ -4536,20 +4559,26 @@ async function revertirCierre(fecha){
   try{
     toast('Revirtiendo cierre...');
     // 1. Reabrir jugadas
-    const {error:e1} = await sb.from('jugadas').update({dia_cierre:null}).eq('dia_cierre',fecha).eq('banquero_id',banqueroId);
+    let qJ1=sb.from('jugadas').update({dia_cierre:null}).eq('dia_cierre',fecha).eq('banquero_id',banqueroId);
+    if(dosSes)qJ1=qJ1.eq('sesion',sesRev);// solo las jugadas de la sesión revertida
+    const {error:e1} = await qJ1;
     if(e1){toast('Error al reabrir jugadas: '+e1.message,true);return;}
-    // 2. Eliminar resultado
-    const {error:e2} = await sb.from('resultados').delete().eq('fecha',fecha).eq('banquero_id',banqueroId);
+    // 2. Eliminar resultado (el trigger de la migración 05 borra también su foto por recolector)
+    let qR2=sb.from('resultados').delete().eq('fecha',fecha).eq('banquero_id',banqueroId);
+    if(dosSes)qR2=qR2.eq('sesion',sesRev);
+    const {error:e2} = await qR2;
     if(e2){toast('Error al eliminar resultado: '+e2.message,true);return;}
-    // 3. Eliminar entrada de ganancias_recolector de ese día
-    const {error:e3} = await sb.from('ganancias_recolector').delete().eq('fecha',fecha).eq('tipo','cierre_diario').eq('banquero_id',banqueroId);
+    // 3. Eliminar entrada de ganancias_recolector de ese cierre (la nota lleva la sesión: 'Comisión cierre noche · ...')
+    let qG3=sb.from('ganancias_recolector').delete().eq('fecha',fecha).eq('tipo','cierre_diario').eq('banquero_id',banqueroId);
+    if(dosSes)qG3=qG3.like('nota','Comisión cierre '+sesRev+'%');
+    const {error:e3} = await qG3;
     if(e3){toast('Aviso: ganancias_recolector no se limpió ('+e3.message+'). Cierre revertido igualmente.',true);}
     // 4. Recalcular fondo
     try{await recalcFondo();}catch(eF){toast('Aviso: fondo no se recalculó. Revisa Fondo.',true);}
     // 5. Actualizar UI
     fechaResultadoActiva = fecha;
-    audit('REVERTIR_CIERRE',{fecha,numero:res.numero,pick:res.pick});
-    toast('✓ Cierre revertido. El día '+fmtF(fecha)+' está abierto de nuevo.');
+    audit('REVERTIR_CIERRE',{fecha,numero:res.numero,pick:res.pick,sesion:sesRev,solo_sesion:dosSes});
+    toast(dosSes?'✓ Noche revertida. La noche del '+fmtF(fecha)+' está abierta de nuevo.':'✓ Cierre revertido. El día '+fmtF(fecha)+' está abierto de nuevo.');
     document.getElementById('IRES').value='';
     try{await loadJ();}catch{}
     try{await loadHist();}catch{}
@@ -4670,7 +4699,7 @@ function togAudit(id){
 
 async function getDia(fecha){const bId=await getBID();let qD=sb.from('jugadas').select('*').eq('fecha',fecha);if(bId)qD=qD.eq('banquero_id',bId);if(rol==='recolector'&&recId)qD=qD.eq('recolector_id',recId);const {data:jjs}=await qD;const {data:res}=await sb.from('resultados').select('*').eq('fecha',fecha).eq('banquero_id',bId||'').order('sesion',{ascending:true}).limit(1).maybeSingle();const jj=jjs||[];const pick=res?.pick;const gan=pick?jj.filter(j=>j.pick===pick):[];const rec=fx(jj.reduce((s,j)=>s+parseFloat(j.monto),0));const prem=fx(gan.reduce((s,j)=>s+(parseFloat(j.monto)*PAGO),0));// Usar comision del cierre si existe, si no calcular estimado por recolector
 const com=res?.comision_rec!=null?fx(parseFloat(res.comision_rec)):fx(rec*COM);return{jj,gan,rec,prem,com,ganancia:fx(rec-com-prem),res,pick};}
-function txtD(fecha,d,recNombre){const s='─'.repeat(40);const recLin=recNombre?'Recolector: '+recNombre+'\n':'';let t='BANCO DE BOLITA · FLORIDA PICK 3\n'+s+'\nFecha: '+fmtF(fecha)+'\n'+recLin+s+'\nJUGADAS ('+d.jj.length+')\n';if(!d.jj.length)t+='  Sin jugadas\n';else d.jj.forEach(j=>{t+='  '+j.cliente.padEnd(18)+' Pick '+j.pick+'  '+parseFloat(j.monto).toFixed(2).padStart(8)+' CUP\n';});t+=s+'\n';if(d.res){t+='NÚMERO GANADOR: '+d.res.numero+'  (Pick: '+d.pick+')\n'+s+'\n';if(d.gan.length){t+='GANADORES\n';const ag={};d.gan.forEach(j=>{if(!ag[j.cliente])ag[j.cliente]=[];ag[j.cliente].push(j);});Object.entries(ag).forEach(([n,arr])=>{const p=fx(arr.reduce((s2,j)=>s2+(parseFloat(j.monto)*PAGO),0));t+='  '+n.padEnd(18)+p.toFixed(2).padStart(10)+' CUP\n';});}else t+='GANADORES: Ninguno\n';t+=s+'\nTotal recolectado:       '+d.rec.toFixed(2).padStart(10)+' CUP\nComisión recolector:     '+d.com.toFixed(2).padStart(10)+' CUP\nPremios jugadores:      -'+d.prem.toFixed(2).padStart(10)+' CUP\n'+s+'\n'+(d.ganancia>=0?'GANANCIA BANQUERO:      +':'PÉRDIDA BANQUERO:        ')+d.ganancia.toFixed(2).padStart(10)+' CUP\n'+txtCuentaRec(d.porRec);}else t+='RESULTADO: Pendiente\n'+s+'\nTotal recolectado:       '+d.rec.toFixed(2).padStart(10)+' CUP\n';return t;}
+function txtD(fecha,d,recNombre){const s='─'.repeat(40);const recLin=recNombre?'Recolector: '+recNombre+'\n':'';let t='BANCO DE BOLITA · FLORIDA PICK 3\n'+s+'\nFecha: '+fmtF(fecha)+'\n'+recLin+s+'\nJUGADAS ('+d.jj.length+')\n';if(!d.jj.length)t+='  Sin jugadas\n';else{const _ses=j=>d.dosSes?(j.sesion==='noche'?' Noche':' Día'):'';d.jj.slice().sort((a,b)=>d.dosSes?((a.sesion==='noche')-(b.sesion==='noche')):0).forEach(j=>{t+='  '+j.cliente.padEnd(18)+' Pick '+j.pick+'  '+parseFloat(j.monto).toFixed(2).padStart(8)+' CUP'+_ses(j)+'\n';});}t+=s+'\n';if(d.res){t+='NÚMERO GANADOR: '+d.res.numero+'  (Pick: '+d.pick+')\n'+s+'\n';if(d.gan.length){t+='GANADORES\n';const ag={};d.gan.forEach(j=>{const kg=j.cliente+(d.dosSes?(j.sesion==='noche'?' (Noche)':' (Día)'):'');if(!ag[kg])ag[kg]=[];ag[kg].push(j);});Object.entries(ag).forEach(([n,arr])=>{const p=fx(arr.reduce((s2,j)=>s2+(parseFloat(j.monto)*PAGO),0));t+='  '+n.padEnd(18)+p.toFixed(2).padStart(10)+' CUP\n';});}else t+='GANADORES: Ninguno\n';t+=s+'\nTotal recolectado:       '+d.rec.toFixed(2).padStart(10)+' CUP\nComisión recolector:     '+d.com.toFixed(2).padStart(10)+' CUP\nPremios jugadores:      -'+d.prem.toFixed(2).padStart(10)+' CUP\n'+s+'\n'+(d.ganancia>=0?'GANANCIA BANQUERO:      +':'PÉRDIDA BANQUERO:        ')+d.ganancia.toFixed(2).padStart(10)+' CUP\n'+txtCuentaRec(d.porRec);}else t+='RESULTADO: Pendiente\n'+s+'\nTotal recolectado:       '+d.rec.toFixed(2).padStart(10)+' CUP\n';return t;}
 
 // ── EXPORTAR CON FILTRO DE RECOLECTOR ──
 async function cargarSelExpRec(){
@@ -4715,7 +4744,7 @@ function calcDiaExp(jj,ress,fotos,fecha){
   const com=fx(Object.entries(grp).reduce((s2,[k,m])=>{const [rid,ses]=k.split('|');const f=fotos&&fotos[rid+'|'+fecha+'|'+ses];
     const c=f&&pickSes[ses]!=null?parseFloat(f.comision):m*(_rateSrv(_RC[rid]?.comision)/100);_pr(rid).com=fx(_pr(rid).com+c);return s2+c;},0));
   const res=rs.length?{numero:rs.length===1?rs[0].numero:rs.map(r=>(r.sesion==='noche'?'Noche ':'Día ')+r.numero).join(' · ')}:null;
-  return{jj,gan,rec,prem,com,ganancia:fx(rec-com-prem),res,pick:rs.map(r=>r.pick).join(' / '),porRec};
+  return{jj,gan,rec,prem,com,ganancia:fx(rec-com-prem),res,pick:rs.map(r=>r.pick).join(' / '),porRec,dosSes:rs.length>1};
 }
 // Suma la cuenta por recolector de un día (o) en el acumulado (ac)
 function acCuentaRec(ac,o){Object.entries(o||{}).forEach(([k,r])=>{const a=ac[k]=ac[k]||{monto:0,com:0,prem:0};a.monto=fx(a.monto+r.monto);a.com=fx(a.com+r.com);a.prem=fx(a.prem+r.prem);});return ac;}
@@ -4776,9 +4805,9 @@ async function dlC(tipo){let csv='Fecha,Cliente,Pick,Decena,Numero,Monto CUP,Pre
     if(jjR&&jjR.length){
       const fechasR=[...new Set(jjR.map(j=>j.dia_cierre))];
       const bIdCSV=banqueroId||(await getBID())||'';
-      const {data:resR}=await sb.from('resultados').select('fecha,pick').in('fecha',fechasR).eq('banquero_id',bIdCSV);
-      const rmR={};(resR||[]).forEach(r=>{rmR[r.fecha]=r.pick;});
-      csv+=jjR.map(j=>{const g=rmR[j.dia_cierre]&&j.pick===rmR[j.dia_cierre]?'SI':'NO';return j.dia_cierre+','+j.cliente+','+j.pick+','+j.decena+','+j.numero+','+parseFloat(j.monto).toFixed(2)+','+(g==='SI'?(parseFloat(j.monto)*PAGO).toFixed(2):'0')+','+g+','+(j.hora||'')+'\n';}).join('');
+      const {data:resR}=await sb.from('resultados').select('fecha,sesion,pick').in('fecha',fechasR).eq('banquero_id',bIdCSV);
+      const rmR={};(resR||[]).forEach(r=>{rmR[r.fecha+'|'+(r.sesion||'dia')]=r.pick;});
+      csv+=jjR.map(j=>{const pkR=rmR[j.dia_cierre+'|'+(j.sesion||'dia')];const g=pkR&&j.pick===pkR?'SI':'NO';return j.dia_cierre+','+j.cliente+','+j.pick+','+j.decena+','+j.numero+','+parseFloat(j.monto).toFixed(2)+','+(g==='SI'?(parseFloat(j.monto)*PAGO).toFixed(2):'0')+','+g+','+(j.hora||'')+'\n';}).join('');
     }
     nombre+=per==='mes'&&mes?'-'+mes:'-completo';
   }
@@ -4882,7 +4911,7 @@ async function cargarRecsParaRegistro(){
       }
     });
     // Cache persistente para que el admin reactive noche aun antes de que _RC cargue (cross-reload)
-    try{localStorage.setItem('b_hay_noche',hayNoche?'1':'0');}catch{}
+    try{localStorage.setItem('b_hay_noche_'+(banqueroId||''),hayNoche?'1':'0');}catch{}
     marcarSelRec();
   }catch(e){console.warn('Error cargando recolectores para registro',e);}
 }
@@ -5165,13 +5194,18 @@ async function compartirResumenDia(){
   const fmtHoy=new Date(+y,+m-1,+d).toLocaleDateString('es-ES',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
 
   // Datos del día
-  const [{data:jjHoy},{data:recs},{data:resHoy},{data:fondoData}]=await Promise.all([
+  const [{data:jjHoy},{data:recs},{data:resHoyArr},{data:fondoData}]=await Promise.all([
     sb.from('jugadas').select('monto,recolector_id').eq('fecha',hoy).eq('banquero_id',bId),
     sb.schema('banca').from('recolectores').select('id,nombre,username,comision,activo').eq('banquero_id',bId).eq('activo',true),
-    sb.from('resultados').select('numero,total_rec,total_premios,comision_rec,ganancia_banquero').eq('fecha',hoy).eq('banquero_id',bId).maybeSingle(),
+    sb.from('resultados').select('sesion,numero,total_rec,total_premios,comision_rec,ganancia_banquero').eq('fecha',hoy).eq('banquero_id',bId),
     sb.from('clientes').select('ultimo').eq('nombre','__FONDO__').eq('banquero_id',bId).maybeSingle()
   ]);
 
+  // Día+noche: sumar ambas sesiones (antes maybeSingle() fallaba con 2 resultados → 'sin resultado')
+  const _rh=(resHoyArr||[]).slice().sort((a,b)=>(a.sesion==='noche')-(b.sesion==='noche'));
+  const resHoy=_rh.length?{numero:_rh.length===1?_rh[0].numero:_rh.map(r=>(r.sesion==='noche'?'Noche ':'Día ')+r.numero).join(' · '),
+    total_premios:_rh.reduce((s,r)=>s+parseFloat(r.total_premios||0),0),comision_rec:_rh.reduce((s,r)=>s+parseFloat(r.comision_rec||0),0),
+    ganancia_banquero:fx(_rh.reduce((s,r)=>s+parseFloat(r.ganancia_banquero||0),0))}:null;
   const totalRec=fx((jjHoy||[]).reduce((s,j)=>s+parseFloat(j.monto),0));
   const fondo=parseFloat(fondoData?.ultimo||0);
 
@@ -5262,7 +5296,7 @@ async function detectarSesionActiva(){
   const[diaOk,nocheOk]=await Promise.all([isSesionCerrada('dia'),isSesionCerrada('noche')]);
   const hayNoche=Object.values(_RC).some(r=>r.sesion_noche&&r.activo)
     ||(rol==='recolector'&&localStorage.getItem('b_rec_sesion_noche')==='true')
-    ||(rol==='admin'&&localStorage.getItem('b_hay_noche')==='1');
+    ||(rol==='admin'&&localStorage.getItem('b_hay_noche_'+(banqueroId||''))==='1');
   const banner=document.getElementById('SESION-BANNER');
   if(!banner)return;
 
