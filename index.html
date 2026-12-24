@@ -1043,6 +1043,8 @@ textarea{resize:vertical;min-height:50px;}
       </div>
       <label>Comisión %</label>
       <input type="number" id="NR-com" value="15" min="0" max="100" step="0.5">
+      <label>Fondo inicial CUP <span style="font-size:9px;color:var(--t3);">(opcional · dinero que ya tiene en mano; va a su Wallet)</span></label>
+      <input type="number" id="NR-fondo" placeholder="0" min="0" step="1">
       <div style="display:flex;align-items:center;gap:10px;margin-top:.6rem;background:var(--b3);border:1px solid var(--br);border-radius:8px;padding:10px 12px;cursor:pointer;" onclick="document.getElementById('NR-noche').click();">
         <div style="flex:1;">
           <div style="font-size:12px;font-weight:700;color:var(--tx);">🌙 Trabaja sesión noche</div>
@@ -3894,6 +3896,9 @@ async function crearRecolector(){
   if(!sinApp&&usuario.startsWith(SINAPP_PFX))return showErr('Ese usuario está reservado. Elige otro.');
   if(pass.length<4)return showErr('Contraseña mínimo 4 caracteres');
   if(isNaN(com)||com<0||com>100)return showErr('Comisión inválida');
+  const fondoTxt=(document.getElementById('NR-fondo')?.value||'').trim();
+  const fondo=fondoTxt===''?0:parseFloat(fondoTxt);
+  if(isNaN(fondo)||fondo<0)return showErr('Fondo inicial inválido');
   const hash=await hashPass(pass);
   const {error}=await sb.schema('banca').rpc('crear_recolector',{
     p_username:usuario,p_password_hash:hash,p_nombre:nombre,p_comision:com
@@ -3907,13 +3912,23 @@ async function crearRecolector(){
   if(newRec?.id&&noche){
     try{await sb.schema('banca').from('recolectores').update({sesion_noche:true}).eq('id',newRec.id);}catch(e2){console.warn('sesion_noche:',e2.message);}
   }
-  ['NR-nombre','NR-usuario','NR-pass'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
+  // Fondo inicial = recarga en su Wallet (mismo RPC que el botón Recarga). Si falla, el recolector ya quedó creado.
+  let fondoOk=true;
+  if(fondo>0){
+    if(!newRec?.id)fondoOk=false;
+    else{
+      const {error:fe}=await sb.schema('banca').rpc('registrar_movimiento_recolector',{p_recolector_id:newRec.id,p_tipo:'recarga',p_monto:fondo,p_nota:'Fondo inicial',p_fecha:etHoy()});
+      if(fe)fondoOk=false;else audit('WALLET_RECARGA',{monto:fondo,nota:'Fondo inicial',recolector:newRec.id},newRec.id);
+    }
+  }
+  ['NR-nombre','NR-usuario','NR-pass','NR-fondo'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
   document.getElementById('NR-com').value='15';
   const nEl=document.getElementById('NR-noche');if(nEl)nEl.checked=false;
   const saEl=document.getElementById('NR-sinapp');if(saEl)saEl.checked=false;
   document.getElementById('NR-cred').style.display='block';
   audit('CREAR_RECOLECTOR',{username:usuario,nombre,comision:com,sesion_noche:noche,sin_app:sinApp},newRec?.id||null);
-  toast('✓ Recolector '+nombre+' creado'+(noche?' · Trabaja noche 🌙':''));
+  if(!fondoOk)toast('✓ '+nombre+' creado, pero NO se guardó el fondo inicial. Agrégalo en su Wallet → Recarga',true);
+  else toast('✓ Recolector '+nombre+' creado'+(fondo>0?' · Fondo '+fondo.toFixed(2)+' CUP':'')+(noche?' · Trabaja noche 🌙':''));
   loadRecolectores();
 }
 
