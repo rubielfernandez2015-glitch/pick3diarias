@@ -394,6 +394,12 @@ textarea{resize:vertical;min-height:50px;}
       </div>
     </div>
   </div>
+  <!-- Recogido por número (sesión abierta): suma de todos los recolectores + directo -->
+  <div class="CD">
+    <div class="CT">&#127919; Recogido por Número</div>
+    <div id="RES-num-sub" style="font-size:10px;color:var(--t3);margin:-4px 0 8px;">Jugadas pendientes de resultado · se actualiza solo</div>
+    <div id="RES-num"><div class="EM"><span class="bg">⏳</span>Cargando...</div></div>
+  </div>
   <div class="CD">
     <div class="CT">&#128101; Estado del Equipo</div>
     <div id="RES-equipo"><div class="EM"><span class="bg">&#128101;</span>Cargando...</div></div>
@@ -1629,7 +1635,7 @@ async function startApp(r){
   if(rol==='admin')setTimeout(async()=>{await cargarRecsParaRegistro();await detectarSesionActiva();await refrescarCorteActivo();iniciarScheduler();if(typeof loadJ==='function')loadJ();setTimeout(verificarCorteRegistro,800);setTimeout(guiaAuto,1800);},1200);
   if(rol==='recolector')setTimeout(async()=>{await detectarSesionActiva();await refrescarCorteActivo();setTimeout(verificarCorteRegistro,800);},1200);
   buildTabs();tick();setInterval(tick,1000);
-  if(rol==='admin'){setTimeout(async()=>{await getBID();loadResumen();},500);}
+  if(rol==='admin'){setTimeout(async()=>{await getBID();loadResumen();autoResNum();},500);}
   const h=etHoy();
   try{document.getElementById('EFD').value=h;document.getElementById('EFS').value=h;document.getElementById('EFM').value=h.substring(0,7);document.getElementById('RGF').value=h;}catch{}
   // Cargar configuración de límite al iniciar
@@ -4533,7 +4539,39 @@ async function genRec(){
 
 
 // ── PANEL RESUMEN BANQUERO ──
+// ── RECOGIDO POR NÚMERO (Resumen, admin) ──
+// Suma por número de TODAS las jugadas pendientes de resultado (todos los recolectores + directo) de hoy
+// en adelante = lo que va recogido en la sesión abierta. Se reinicia al aplicar el número. Solo lectura.
+let _resNumTimer=null;
+async function loadResNum(){
+  const div=document.getElementById('RES-num');if(!div||rol!=='admin')return;
+  const bId=await getBID();if(!bId)return;
+  const {data,error}=await sb.from('jugadas').select('pick,monto,sesion').eq('banquero_id',bId).is('dia_cierre',null).gte('fecha',etHoy());
+  if(error){div.innerHTML='<div class="EM"><span class="bg">⚠️</span>No se pudo cargar</div>';return;}
+  const jj=data||[];
+  const sub=document.getElementById('RES-num-sub');
+  const ses=[...new Set(jj.map(j=>j.sesion||'dia'))];
+  if(sub)sub.textContent='Jugadas pendientes de resultado'+(ses.length?' · Sesión '+ses.map(s=>s==='noche'?'Noche 🌙':'Día 🌅').join(' + '):'')+' · se actualiza solo';
+  if(!jj.length){div.innerHTML='<div class="EM"><span class="bg">🎯</span>Todavía no hay jugadas en la sesión abierta</div>';return;}
+  const pp={};jj.forEach(j=>{const k=String(j.pick).padStart(2,'0');pp[k]=fx((pp[k]||0)+parseFloat(j.monto||0));});
+  const items=Object.entries(pp).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0]));
+  const total=fx(jj.reduce((s,j)=>s+parseFloat(j.monto||0),0)),max=items[0][1]||1;
+  div.innerHTML='<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:5px;">'+
+    items.map(([k,v])=>{const pct=v/max,col=pct>0.6?'#e74c3c':pct>0.25?'#e67e22':'var(--dc)';
+      return '<div style="background:var(--b3);border:1px solid '+(pct>0.6?'rgba(231,76,60,.45)':'var(--br)')+';border-radius:8px;padding:6px 4px;text-align:center;position:relative;overflow:hidden;">'+
+        '<div style="position:absolute;left:0;bottom:0;height:3px;width:'+Math.max(4,Math.round(pct*100))+'%;background:'+col+';opacity:.7;"></div>'+
+        '<div style="font-family:\'Bebas Neue\';font-size:20px;color:'+col+';line-height:1;">'+k+'</div>'+
+        '<div style="font-size:11px;font-weight:700;color:var(--tx);margin-top:2px;">'+v.toFixed(2)+'</div></div>';}).join('')+
+    '</div>'+
+    '<div class="RR gn" style="margin-top:10px;"><span>Total recogido</span><span>'+total.toFixed(2)+' CUP</span></div>'+
+    '<div style="font-size:10px;color:var(--t3);text-align:right;margin-top:3px;">'+jj.length+' jugada'+(jj.length===1?'':'s')+' · '+items.length+' número'+(items.length===1?'':'s')+'</div>';
+}
+function autoResNum(){
+  if(_resNumTimer)clearInterval(_resNumTimer);
+  _resNumTimer=setInterval(()=>{const p=document.getElementById('P-resumen');if(rol==='admin'&&p&&p.classList.contains('on')&&!document.hidden)loadResNum();},30000);
+}
 async function loadResumen(){
+  loadResNum();
   if(rol!=='admin')return;
   // Limpiar paneles antes de cargar para evitar datos del banquero anterior
   document.getElementById('RES-hoy-rec').textContent='--';
