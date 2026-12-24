@@ -535,13 +535,13 @@ textarea{resize:vertical;min-height:50px;}
           <span style="color:var(--t3);">Separadores válidos: <strong style="color:var(--t2);">-</strong> guión · <strong style="color:var(--t2);">_</strong> guión bajo · <strong style="color:var(--t2);">espacio</strong> · <strong style="color:var(--t2);">de</strong> · <strong style="color:var(--t2);">con</strong><br>Monto acepta punto o coma: 5.5 ó 5,5</span>
         </div>
         <input type="file" id="ITX-foto-cam" accept="image/*" capture="environment" style="display:none;" onchange="procesarFotoJugada(event)">
-        <input type="file" id="ITX-foto-gal" accept="image/*" style="display:none;" onchange="procesarFotoJugada(event)">
+        <input type="file" id="ITX-foto-gal" accept="image/*" multiple style="display:none;" onchange="procesarFotoJugada(event)">
         <div id="ITX-foto-controls" style="display:none;">
         <div style="display:flex;gap:8px;margin-bottom:8px;">
           <button type="button" onclick="const i=document.getElementById('ITX-foto-cam');i.value='';i.click();" style="flex:1;background:linear-gradient(135deg,#2a5a8a,#3a7ab0);color:#fff;border:none;border-radius:8px;padding:11px;font-weight:700;cursor:pointer;font-family:inherit;font-size:14px;">📷 Tomar foto</button>
-          <button type="button" onclick="const i=document.getElementById('ITX-foto-gal');i.value='';i.click();" style="flex:1;background:var(--b3);border:1px solid var(--br);color:var(--tx);border-radius:8px;padding:11px;font-weight:700;cursor:pointer;font-family:inherit;font-size:14px;">🖼️ Subir foto</button>
+          <button type="button" onclick="const i=document.getElementById('ITX-foto-gal');i.value='';i.click();" style="flex:1;background:var(--b3);border:1px solid var(--br);color:var(--tx);border-radius:8px;padding:11px;font-weight:700;cursor:pointer;font-family:inherit;font-size:14px;">🖼️ Subir fotos</button>
         </div>
-        <div style="font-size:10px;color:var(--t3);margin-bottom:8px;line-height:1.5;">📸 Para que lea bien: buena luz, boleta plana y enfocada, que llene la pantalla. Si sale algo mal, repite la foto o corrige el texto antes de Aceptar.</div>
+        <div style="font-size:10px;color:var(--t3);margin-bottom:8px;line-height:1.5;">📸 Puedes <b>sumar varias fotos</b> del mismo recolector: en <b>Subir fotos</b> elige varias a la vez (hasta 10), o toma una foto tras otra; todas las jugadas se juntan abajo. Para que lea bien: buena luz, boleta plana y enfocada. Revisa la vista previa antes de Aceptar. Para empezar de cero, usa Limpiar.</div>
         <div id="ITX-foto-stat" style="display:none;font-size:11px;color:var(--t2);margin-bottom:8px;line-height:1.5;"></div>
         </div>
         <textarea id="ITX-texto" placeholder="25-10&#10;37 de 5.5&#10;98_10,5&#10;14 con 15" style="min-height:150px;font-family:monospace;font-size:13px;" oninput="parsearTexto()"></textarea>
@@ -1823,7 +1823,7 @@ function limpiarModo(modo){
   else if(modo==='linea'){const el=document.getElementById('ILN-linea');if(el)el.value='';const m=document.getElementById('ILN-monto');if(m)m.value='';const c=document.getElementById('ILN-montos-container');if(c)c.innerHTML='';const p=document.getElementById('ILN-nums-preview');if(p)p.style.display='none';}
   else if(modo==='terminal'){const el=document.getElementById('ITM-terminal');if(el)el.value='';const m=document.getElementById('ITM-monto');if(m)m.value='';const c=document.getElementById('ITM-montos-container');if(c)c.innerHTML='';const p=document.getElementById('ITM-nums-preview');if(p)p.style.display='none';}
   else if(modo==='parejas'){const m=document.getElementById('IPA-monto');if(m)m.value='';const c=document.getElementById('IPA-montos-container');if(c)c.innerHTML='';}
-  else if(modo==='texto'){const el=document.getElementById('ITX-texto');if(el)el.value='';const p=document.getElementById('ITX-preview');if(p)p.style.display='none';const er=document.getElementById('ITX-error');if(er)er.style.display='none';}
+  else if(modo==='texto'){window._fotosOCR=null;const el=document.getElementById('ITX-texto');if(el)el.value='';const p=document.getElementById('ITX-preview');if(p)p.style.display='none';const er=document.getElementById('ITX-error');if(er)er.style.display='none';}
   const rp=document.getElementById('resumen-previo');if(rp)rp.style.display='none';
 }
 
@@ -2229,47 +2229,72 @@ async function comprimirImagen(file,max,q){
   return {data:url.split(',')[1],mime:'image/jpeg'};
 }
 
-async function procesarFotoJugada(e){
-  const f=e.target.files&&e.target.files[0];
-  if(!f)return;
-  const btn=document.getElementById('ITX-foto-btn');
-  const stat=document.getElementById('ITX-foto-stat');
-  if(!navigator.onLine){toast('Necesitas internet para leer la foto',true);return;}
+// Lee UNA foto con la Edge Function y devuelve el texto (líneas pick-monto). Lanza Error con mensaje amable.
+async function leerFotoOCR(f){
   let img;
-  try{img=await comprimirImagen(f,2048,0.9);}
-  catch{toast('No se pudo leer la imagen',true);return;}
-  if(btn){btn.disabled=true;btn.style.opacity='0.6';}
-  if(stat){stat.style.display='block';stat.textContent='⏳ Leyendo la foto…';}
-  try{
-    const {data,error}=await sb.functions.invoke('recognize-jugada',{
-      body:{image_b64:img.data,mime:img.mime,token:recToken||null}
-    });
-    if(error){
-      let detalle=error.message||'falló la función';
-      // La función devuelve {error:"..."} con el motivo real; intentar leerlo.
-      try{if(error.context&&error.context.json){const j=await error.context.json();if(j&&j.error)detalle=j.error;}}catch{}
-      // Mensaje amable para el límite de Gemini (free tier).
-      if(/quota|exceeded|RESOURCE_EXHAUSTED|rate.?limit|\b429\b/i.test(detalle)){
-        detalle='Demasiadas fotos en poco tiempo. Espera ~1 minuto y vuelve a intentar.';
-      }
-      throw new Error(detalle);
-    }
-    if(data&&data.error)throw new Error(data.error);
-    const txt=((data&&data.text)||'').trim();
-    if(!txt||/sin jugadas/i.test(txt)){
-      if(stat)stat.textContent='⚠️ No se detectaron jugadas. Prueba con mejor luz, enfoque y la boleta plana.';
-      return;
-    }
-    const ta=document.getElementById('ITX-texto');
-    ta.value=txt; // reemplaza (evita duplicar si re-tomas la misma boleta)
-    parsearTexto();
-    if(stat)stat.textContent='✓ Foto leída. REVISA la vista previa de abajo y corrige si algo salió mal antes de Aceptar.';
-  }catch(err){
-    if(stat){stat.style.display='none';stat.textContent='';}
-    toast('Error al leer la foto: '+(err.message||err),true);
-  }finally{
-    if(btn){btn.disabled=false;btn.style.opacity='1';}
+  try{img=await comprimirImagen(f,2048,0.9);}catch{throw new Error('No se pudo abrir la imagen');}
+  const {data,error}=await sb.functions.invoke('recognize-jugada',{
+    body:{image_b64:img.data,mime:img.mime,token:recToken||null}
+  });
+  if(error){
+    let detalle=error.message||'falló la función';
+    // La función devuelve {error:"..."} con el motivo real; intentar leerlo.
+    try{if(error.context&&error.context.json){const j=await error.context.json();if(j&&j.error)detalle=j.error;}}catch{}
+    // Límite de Gemini (free tier): marcarlo para cortar la tanda.
+    if(/quota|exceeded|RESOURCE_EXHAUSTED|rate.?limit|\b429\b/i.test(detalle)){const e=new Error('Demasiadas fotos en poco tiempo. Espera ~1 minuto y sigue con las que faltan.');e.limite=true;throw e;}
+    throw new Error(detalle);
   }
+  if(data&&data.error)throw new Error(data.error);
+  return ((data&&data.text)||'').trim();
+}
+
+// Varias fotos del MISMO cliente/recolector: se leen una por una y sus jugadas se SUMAN en el texto.
+// Tomar otra foto o subir más también suma. Una foto ya leída (mismo archivo) se salta.
+// Para empezar de cero: Limpiar (vacía el texto y el contador de fotos).
+const FOTOS_MAX=10;
+async function procesarFotoJugada(e){
+  const files=[...((e.target&&e.target.files)||[])];
+  if(!files.length)return;
+  if(!navigator.onLine){toast('Necesitas internet para leer las fotos',true);return;}
+  const ta=document.getElementById('ITX-texto');
+  const stat=document.getElementById('ITX-foto-stat');
+  // Texto vacío = tanda nueva (se olvidan las fotos anteriores)
+  if(!ta.value.trim()||!window._fotosOCR)window._fotosOCR={claves:new Set(),log:[]};
+  const st=window._fotosOCR;
+  let lista=files;
+  if(lista.length>FOTOS_MAX){toast('Máximo '+FOTOS_MAX+' fotos por vez: se leen las primeras '+FOTOS_MAX,true);lista=lista.slice(0,FOTOS_MAX);}
+  const botones=document.querySelectorAll('#ITX-foto-controls button');
+  botones.forEach(b=>{b.disabled=true;b.style.opacity='0.6';});
+  const resumen=()=>st.log.map(x=>'• '+x).join('\n');
+  let cortado=false;
+  try{
+    for(let i=0;i<lista.length;i++){
+      const f=lista[i],clave=f.name+'|'+f.size+'|'+f.lastModified,nro=st.log.length+1;
+      if(st.claves.has(clave)){st.log.push('Foto '+nro+': ya estaba leída (se saltó)');continue;}
+      if(stat){stat.style.display='block';stat.style.whiteSpace='pre-line';stat.textContent=(st.log.length?resumen()+'\n':'')+'⏳ Leyendo foto '+(i+1)+' de '+lista.length+'…';}
+      try{
+        const txt=await leerFotoOCR(f);
+        const lineas=txt?txt.split('\n').map(l=>l.trim()).filter(l=>l&&esLineaJugada(l)):[];
+        if(!txt||/sin jugadas/i.test(txt)){st.log.push('Foto '+nro+': ⚠️ no se detectaron jugadas (mejor luz, plana y enfocada)');}
+        else{
+          // Se agrega TODO el texto (las líneas raras salen como error en la vista previa para corregirlas)
+          ta.value=(ta.value.trim()?ta.value.trim()+'\n':'')+txt;
+          st.claves.add(clave);
+          st.log.push('Foto '+nro+': '+lineas.length+' jugada'+(lineas.length===1?'':'s')+' ✓');
+        }
+      }catch(err){
+        st.log.push('Foto '+nro+': ❌ '+(err.message||err));
+        if(err.limite){cortado=true;if(i<lista.length-1)st.log.push('⏸️ Faltaron '+(lista.length-1-i)+' foto(s): súbelas de nuevo en 1 minuto (se suman)');break;}
+      }
+      if(i<lista.length-1)await new Promise(r=>setTimeout(r,800));// pausa corta: no chocar con el límite de Gemini
+    }
+  }finally{
+    botones.forEach(b=>{b.disabled=false;b.style.opacity='1';});
+  }
+  parsearTexto();
+  const nFotos=st.claves.size;
+  if(stat){stat.style.display='block';stat.style.whiteSpace='pre-line';
+    stat.textContent=resumen()+'\n'+(nFotos?'✓ '+nFotos+' foto'+(nFotos===1?'':'s')+' sumada'+(nFotos===1?'':'s')+'. REVISA la vista previa de abajo y corrige si algo salió mal antes de Aceptar.':'')+(cortado?'':'');}
 }
 
 // ── FECHA DE REGISTRO OPCIONAL ──
