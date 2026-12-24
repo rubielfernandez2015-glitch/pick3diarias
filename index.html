@@ -3984,6 +3984,7 @@ async function guiaRefrescar(){
   const ps=pasosGuia(),i=ps.findIndex(p=>!_guia.est[p.id]),p=ps[i];
   const id=p?p.id:'fin';
   if(_guia.ult&&_guia.ult!==id){
+    _guia.hecho=ps.find(x=>x.id===_guia.ult)||null;
     toast(p?'✓ Paso hecho. Ahora: '+p.titulo:'🎉 Último paso hecho: tu banca está configurada');
     try{window.scrollTo(0,0);}catch{}
   }
@@ -3996,7 +3997,8 @@ async function guiaResp(k){
   guiaRefrescar();
 }
 function guiaIr(){
-  const ps=pasosGuia(),p=ps.find(x=>!_guia.est?.[x.id]);if(!p)return;
+  _guia.hecho=null;
+  const ps=pasosGuia(),p=ps.find(x=>!_guia.est?.[x.id]);if(!p){guiaPasos();return;}
   const b=document.querySelector('.TB[onclick*="\''+p.tab+'\'"]');if(b)b.click();
   if(p.aj)setTimeout(()=>{try{abrirAjuste(p.aj);}catch{}},500);
   if(p.ancla)setTimeout(()=>{document.getElementById(p.ancla)?.scrollIntoView({behavior:'smooth',block:'start'});},700);
@@ -4052,6 +4054,13 @@ function guiaPintar(){
   const aqui=p&&act.id==='P-'+p.tab;
   const fr=document.createElement('div');fr.id='GUIA-banner';
   fr.style.cssText='display:flex;gap:10px;align-items:center;background:var(--b3);border:1px solid var(--d);border-radius:12px;padding:10px 12px;margin-bottom:10px;';
+  const h=_guia.hecho;
+  if(h&&act.id==='P-'+h.tab){
+    fr.style.flexWrap='wrap';
+    fr.innerHTML=num('✓','rgba(52,168,83,.25)','var(--vc)')+'<span style="flex:1;font-size:14px;color:var(--tx);"><b>'+h.titulo+'</b> · ¡Listo! ✅</span>'+
+      '<button onclick="guiaIr()" style="flex-basis:100%;background:linear-gradient(135deg,#d4af37,#b8901f);color:#111;border:none;border-radius:10px;padding:12px;font-size:15px;font-weight:800;cursor:pointer;font-family:inherit;">'+(p?'Siguiente: '+p.ico+' '+p.titulo+' →':'🎉 Ver el final →')+'</button>';
+    act.prepend(fr);return;
+  }
   fr.innerHTML=!p
     ?num('✓','rgba(52,168,83,.25)','var(--vc)')+'<span style="flex:1;font-size:13px;"><b>🎉 Tu banca está configurada</b><br><small style="color:var(--t3);">Toca Listo para ver el inicio completo.</small></span><button onclick="terminarGuia()" style="background:var(--d);color:#111;border:none;border-radius:8px;padding:8px 12px;font-weight:800;cursor:pointer;">✓ Listo</button>'
     :num((i+1)+'/'+n,'var(--d)','#111')+'<span style="flex:1;font-size:13px;color:var(--tx);"><b>'+p.ico+' '+p.titulo+'</b>'+(aqui?'<br><small style="color:var(--t2);line-height:1.45;">'+p.texto+'</small>':'')+'</span>'+
@@ -4059,6 +4068,8 @@ function guiaPintar(){
      '<button onclick="guiaPasos()" style="background:none;border:1px solid var(--br);color:var(--t2);border-radius:8px;padding:8px 10px;cursor:pointer;font-size:12px;">Pasos</button>';
   act.prepend(fr);
 }
+const _toastSinGuia=toast;
+toast=function(m,er){_toastSinGuia(m,er);if(!er&&guiaActiva()&&!String(m).startsWith('✓ Paso hecho')&&!String(m).startsWith('🎉')){clearTimeout(_guia._t);_guia._t=setTimeout(guiaRefrescar,500);}};
 function guiaPasos(){const b=document.querySelector('.TB[onclick*="\'resumen\'"]');if(b)b.click();}
 // Repintar la franja al cambiar de pantalla
 const _showTabSinGuia=showTab;
