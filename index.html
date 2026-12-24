@@ -957,6 +957,8 @@ textarea{resize:vertical;min-height:50px;}
       <div class="FE"><input type="number" id="IFO" placeholder="Ej: 10000" min="0" step="0.5"><button class="BTN BS" style="width:auto;padding:9px 16px;margin-top:0;" onclick="saveFoBase()">Guardar</button></div>
       <label style="margin-top:14px;">Ganancias acumuladas antes del sistema</label>
       <div class="FE"><input type="number" id="IFO-acum" placeholder="Ej: 50000" min="0" step="0.5"><button class="BTN BS" style="width:auto;padding:9px 16px;margin-top:0;" onclick="saveFoAcum()">Guardar</button></div>
+      <label style="margin-top:14px;">Inicio del negocio <span style="font-size:9px;color:var(--t3);">(opcional · sale en el resumen de WhatsApp; vacío = fecha de tu primer cierre en la app)</span></label>
+      <div class="FE"><input type="date" id="IFO-inicio"><button class="BTN BS" style="width:auto;padding:9px 16px;margin-top:0;" onclick="saveInicioNeg()">Guardar</button></div>
     </div>
     <div class="CD">
       <!-- Plegado por defecto: con el tiempo la lista crece y llenaba la pantalla -->
@@ -1532,13 +1534,13 @@ async function login(){
     if(error||!recData){document.getElementById('LE').textContent='Código de banca, usuario o contraseña incorrectos';document.getElementById('LE').style.display='block';return;}
     if(!recData.activo){document.getElementById('LE').textContent='Tu cuenta está desactivada. Contacta al banquero.';document.getElementById('LE').style.display='block';return;}
     recId=recData.id;
-    recCom=parseFloat(recData.comision||15);
+    recCom=parseFloat(recData.comision??15);
     banqueroId=recData.banquero_id;
     recToken=recData.token;
     localStorage.setItem('b_rectoken',recData.token||'');
     localStorage.setItem('b_recid',recData.id);
     localStorage.setItem('b_recnombre',recData.nombre||recData.username||usuario);
-    localStorage.setItem('b_reccom',recData.comision||15);
+    localStorage.setItem('b_reccom',recData.comision??15);
     localStorage.setItem('b_recusr',usuario);
     localStorage.setItem('b_reccod',codigo);
     localStorage.setItem('b_recbid',recData.banquero_id||'');
@@ -3239,7 +3241,6 @@ async function showResA(num,pick,jj,gan,rec,prem,com,ganB,fechaCierre,sesion){
     }catch{}
   }
   // Agrupar por recolector ('_d' = directo del banquero): recogido, comisión, premios, neto.
-  // Tasa con la MISMA regla que cerrar_sesion (0/NULL → 15%) para que cuadre con el servidor.
   const porRec={};
   jj.forEach(j=>{
     const k=j.recolector_id||'_d';
@@ -3248,14 +3249,15 @@ async function showResA(num,pick,jj,gan,rec,prem,com,ganB,fechaCierre,sesion){
       const rate=k==='_d'?0:((info&&!isNaN(info.rate))?info.rate:parseFloat(_RC[k]?.comision));
       porRec[k]={
         nombre:k==='_d'?'Directo (sin recolector)':((info&&info.nombre)||_RC[k]?.nombre||_RC[k]?.username||'Rec'),
-        rate:k==='_d'?0:((!isNaN(rate)&&rate>0)?rate:15),
+        rate:k==='_d'?0:_rateSrv(rate),
         monto:0,prem:0
       };
     }
     porRec[k].monto=fx(porRec[k].monto+parseFloat(j.monto));
     if(j.pick===pick)porRec[k].prem=fx(porRec[k].prem+parseFloat(j.monto)*PAGO);
   });
-  const _grp=Object.entries(porRec).map(([k,r])=>{r.k=k;r.com=fx(r.monto*(r.rate/100));r.neto=fx(r.monto-r.com-r.prem);return r;});
+  const _fotos=await fotosCierre(fechaCierre,sesion);
+  const _grp=Object.entries(porRec).map(([k,r])=>{r.k=k;const f=_fotos&&_fotos[k];if(f){r.rate=parseFloat(f.comision_pct);r.com=fx(parseFloat(f.comision));}else r.com=fx(r.monto*(r.rate/100));r.neto=fx(r.monto-r.com-r.prem);return r;});
   // Blindaje: si la suma por recolector no cuadra con el cierre del servidor, mostrar solo comisiones
   const _cuadra=Math.abs(_grp.reduce((s,r)=>s+r.prem,0)-prem)<0.05&&Math.abs(_grp.reduce((s,r)=>s+r.com,0)-com)<0.05;
   const _recs=_grp.filter(r=>r.k!=='_d');
@@ -3303,10 +3305,76 @@ async function showResA(num,pick,jj,gan,rec,prem,com,ganB,fechaCierre,sesion){
       btn.className='BTN BP';
       btn.style.cssText='background:linear-gradient(135deg,#25d366,#128c7e);margin-top:.9rem;font-size:16px;';
       btn.innerHTML='📋 Copiar Resumen para el Grupo';
-      btn.onclick=()=>enviarResumenWA(fechaCierre||etHoy());
       document.getElementById('RFIN').after(btn);
     }
+    // Reasignar siempre: si no, el botón quedaba con la fecha del primer resultado mostrado
+    btn.onclick=()=>enviarResumenWA(fechaCierre||etHoy());
   }
+}
+
+// % de comisión con la MISMA regla que cerrar_sesion (migración 05: 0% es 0%, solo vacío → 15%).
+// Si se cambia la regla en el servidor, cambiar SOLO aquí.
+function _rateSrv(c){const v=parseFloat(c);return !isNaN(v)?v:15;}
+// Fotos del cierre por recolector (banca.cierre_recolector, migración 05): % y comisión REALMENTE cobrados.
+// Devuelve {recolector_id:{comision_pct,comision}} o null si no hay (o la tabla aún no existe).
+async function fotosCierre(fecha,sesion,bId){
+  try{
+    bId=bId||banqueroId||await getBID();if(!bId||!fecha)return null;
+    let q=sb.schema('banca').from('cierre_recolector').select('sesion,recolector_id,comision_pct,comision').eq('banquero_id',bId).eq('fecha',fecha);
+    if(sesion)q=q.eq('sesion',sesion);
+    const {data,error}=await q;if(error||!data||!data.length)return null;
+    const m={};data.forEach(f=>{const k=sesion?f.recolector_id:f.recolector_id+'|'+f.sesion;m[k]=f;});return m;
+  }catch{return null;}
+}
+
+// Cuenta del día por recolector para el resumen de WhatsApp (ambas sesiones de la fecha).
+// Devuelve '' si no hay recolectores o si no cuadra con lo guardado por el cierre del servidor.
+async function cuentaRecWA(fc,bId){
+  try{
+    const [{data:jj},{data:ress},{data:recs}]=await Promise.all([
+      sb.from('jugadas').select('monto,pick,sesion,recolector_id').eq('dia_cierre',fc).eq('banquero_id',bId),
+      sb.from('resultados').select('sesion,numero,pick,total_premios,comision_rec').eq('fecha',fc).eq('banquero_id',bId),
+      sb.schema('banca').from('recolectores').select('id,nombre,username,comision').eq('banquero_id',bId)
+    ]);
+    if(!ress||!ress.length){window._cuentaRecMotivo='no hay resultado aplicado el '+fc;return '';}
+    if(!jj||!jj.length){window._cuentaRecMotivo='no hay jugadas cerradas el '+fc;return '';}
+    const pickSes={};ress.forEach(r=>{pickSes[r.sesion||'dia']=r.pick;});
+    const recM={};(recs||[]).forEach(r=>{recM[r.id]=r;});
+    const g={};
+    jj.forEach(j=>{
+      const k=j.recolector_id||'_d';
+      if(!g[k]){const r=recM[k];g[k]={k,nombre:k==='_d'?'Directo (sin recolector)':(r?.nombre||r?.username||'Rec'),rate:k==='_d'?0:_rateSrv(r?.comision),monto:0,prem:0,ms:{}};}
+      g[k].monto=fx(g[k].monto+parseFloat(j.monto));
+      const ses=j.sesion||'dia';g[k].ms[ses]=fx((g[k].ms[ses]||0)+parseFloat(j.monto));
+      if(j.pick===pickSes[j.sesion||'dia'])g[k].prem=fx(g[k].prem+parseFloat(j.monto)*PAGO);
+    });
+    // Comisión por sesión: la foto del cierre si existe (lo cobrado), si no monto×% actual
+    const fotos=await fotosCierre(fc,null,bId);
+    const arr=Object.values(g).map(r=>{
+      r.com=fx(Object.entries(r.ms).reduce((s,[ses,m])=>{const f=fotos&&fotos[r.k+'|'+ses];return s+(f?parseFloat(f.comision):(r.k==='_d'?0:m*(r.rate/100)));},0));
+      const pcts=fotos?[...new Set(Object.keys(r.ms).map(ses=>fotos[r.k+'|'+ses]).filter(Boolean).map(f=>parseFloat(f.comision_pct)))]:[];
+      if(pcts.length===1)r.rate=pcts[0];
+      r.neto=fx(r.monto-r.com-r.prem);return r;});
+    const recsA=arr.filter(r=>r.k!=='_d');
+    if(!recsA.length){window._cuentaRecMotivo='ese día no hubo jugadas a nombre de recolectores';return '';}
+    const sPrem=ress.reduce((s,r)=>s+parseFloat(r.total_premios||0),0),sCom=ress.reduce((s,r)=>s+parseFloat(r.comision_rec||0),0);
+    const _pA=fx(arr.reduce((s,r)=>s+r.prem,0)),_cA=fx(arr.reduce((s,r)=>s+r.com,0));
+    if(Math.abs(_pA-sPrem)>=0.05||Math.abs(_cA-sCom)>=0.05){window._cuentaRecMotivo='no cuadra con el cierre (premios '+_pA+' vs '+fx(sPrem)+' · comisión '+_cA+' vs '+fx(sCom)+')';return '';}
+    const sg=v=>(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(2);
+    const ord=['dia','noche'];
+    let t='🎯 '+ress.slice().sort((a,b)=>ord.indexOf(a.sesion)-ord.indexOf(b.sesion)).map(r=>(r.sesion==='noche'?'Noche':'Día')+': *'+r.numero+'*').join(' · ')+'\n';
+    t+='━━━━━━━━━━━━━━━━━━━━━━\n👥 *CUENTA POR RECOLECTOR*\n\n';
+    recsA.concat(arr.filter(r=>r.k==='_d')).forEach(r=>{
+      const d=r.k==='_d';
+      t+=(d?'👑 *Directo*':'📋 *'+r.nombre+'* ('+r.rate+'%)')+'\n';
+      t+='   Vendió: '+r.monto.toFixed(2)+'\n';
+      if(!d)t+='   Comisión: −'+r.com.toFixed(2)+'\n';
+      t+='   Premios: '+(r.prem?'−'+r.prem.toFixed(2):'0.00')+'\n';
+      t+='   ➡️ Al fondo: *'+sg(r.neto)+'*\n\n';
+    });
+    t+='📊 Total al fondo del día: *'+sg(fx(arr.reduce((s,r)=>s+r.neto,0)))+' CUP*\n';
+    return t;
+  }catch(e){console.warn('cuentaRecWA',e);window._cuentaRecMotivo='error: '+(e.message||e);return '';}
 }
 
 async function enviarResumenWA(fechaCierre){
@@ -3315,11 +3383,15 @@ async function enviarResumenWA(fechaCierre){
   const ganancias=fx(r.acumPrev+r.ganDiario);
   const signo=ganancias>=0?'+':'-';
   const ajustesLinea=r.ajustes!==0?'\n💸 Ajustes: '+(r.ajustes>=0?'+':'')+r.ajustes.toFixed(2)+' CUP':'';
+  window._cuentaRecMotivo='';
+  const bIdWA=await getBID();
+  const [cuentaRec,inicioLn]=await Promise.all([cuentaRecWA(fc,bIdWA),lineaInicioNeg(bIdWA)]);
   const msg=
     '🎱 *LA BOLITA · RESUMEN DIARIO*\n'+
     '━━━━━━━━━━━━━━━━━━━━━━\n'+
-    '📅 Inicio negocio: 28-07-25\n'+
+    inicioLn+
     '📅 Cierre: '+fmtF(fc)+'\n'+
+    (cuentaRec?cuentaRec:'')+
     '━━━━━━━━━━━━━━━━━━━━━━\n'+
     '💰 Fondo Inicial: '+r.base.toFixed(2)+' CUP\n'+
     '📈 Ganancias: '+signo+Math.abs(ganancias).toFixed(2)+' CUP'+
@@ -3328,13 +3400,13 @@ async function enviarResumenWA(fechaCierre){
     '━━━━━━━━━━━━━━━━━━━━━━';
   try{
     await navigator.clipboard.writeText(msg);
-    toast('✅ Resumen copiado · Pégalo en el grupo de WhatsApp');
+    toast('✅ Resumen copiado'+(window._cuentaRecMotivo?' · ℹ️ Sin cuenta por recolector: '+window._cuentaRecMotivo:' · Pégalo en el grupo de WhatsApp'));
   }catch{
     const ta=document.createElement('textarea');
     ta.value=msg;ta.style.position='fixed';ta.style.opacity='0';
     document.body.appendChild(ta);ta.select();document.execCommand('copy');
     document.body.removeChild(ta);
-    toast('✅ Resumen copiado · Pégalo en el grupo de WhatsApp');
+    toast('✅ Resumen copiado'+(window._cuentaRecMotivo?' · ℹ️ Sin cuenta por recolector: '+window._cuentaRecMotivo:' · Pégalo en el grupo de WhatsApp'));
   }
 }
 
@@ -3740,7 +3812,10 @@ async function loadGR(){
   // Sumar manuales primero (son anteriores)
   const manualTotal=fx((manuales||[]).reduce((s,m)=>s+parseFloat(m.comision||0),0));
   totalAcum=manualTotal;
-  const itemsJugadas=sorted.map(r=>{
+  // historial_recolector trae 1 fila por sesión con el vendido del DÍA repetido → colapsar a 1 fila por día
+  // (si no, la comisión de los días con día+noche se contaba dos veces). Premios: suma de las sesiones.
+  const _porDiaGR={};sorted.forEach(r=>{const d=_porDiaGR[r.dia_cierre];if(!d)_porDiaGR[r.dia_cierre]={...r,total_prem:parseFloat(r.total_prem||0)};else d.total_prem=fx(d.total_prem+parseFloat(r.total_prem||0));});
+  const itemsJugadas=Object.values(_porDiaGR).sort((a,b)=>a.dia_cierre.localeCompare(b.dia_cierre)).map(r=>{
     const rec=fx(parseFloat(r.total_rec||0));
     const prem=fx(parseFloat(r.total_prem||0));
     const com=fx(rec*(myComP/100));
@@ -3797,6 +3872,7 @@ async function loadFo(){
   document.getElementById('FONN').textContent=r.nuevo.toFixed(2)+' CUP';
   document.getElementById('IFO').placeholder='Actual: '+r.base.toFixed(2);
   document.getElementById('IFO-acum').placeholder='Actual: '+r.acumPrev.toFixed(2);
+  try{const bIdIN=await getBID();const {data:cin}=await sb.from('clientes').select('ultimo').eq('nombre','__INICIO_NEG__').eq('banquero_id',bIdIN).maybeSingle();const ii=document.getElementById('IFO-inicio');if(ii)ii.value=(cin?.ultimo||'').slice(0,10);}catch{}
   // Cargar límite actual (getLimite ya activa el panel correcto y puebla los campos)
   await getLimite();
   const bIdFL=await getBID();
@@ -3821,6 +3897,19 @@ async function loadFo(){
 }
 
 async function saveFoBase(){const val=parseFloat(document.getElementById('IFO').value);if(isNaN(val)||val<0)return toast('Monto inválido',true);const bIdFB=await getBID();await sb.from('clientes').upsert({nombre:'__FONDO_BASE__',ultimo:val.toFixed(2),banquero_id:bIdFB},{onConflict:'nombre,banquero_id'});document.getElementById('IFO').value='';toast('✓ Fondo inicial: '+val.toFixed(2)+' CUP');await loadFo();}
+// Inicio del negocio por banquero (clave interna __INICIO_NEG__ en clientes, como __FONDO_BASE__). Vacío = se borra.
+async function saveInicioNeg(){const v=document.getElementById('IFO-inicio').value;const bIdIN=await getBID();if(!bIdIN)return toast('Sesión sin banquero',true);const {error}=await sb.from('clientes').upsert({nombre:'__INICIO_NEG__',ultimo:v||'',banquero_id:bIdIN},{onConflict:'nombre,banquero_id'});if(error)return toast('Error: '+error.message,true);toast(v?'✓ Inicio del negocio: '+fmtF(v):'✓ Inicio del negocio borrado (se usará tu primer cierre)');}
+// Línea "Inicio" del resumen: la fecha que puso el banquero, o la de su primer cierre en la app.
+async function lineaInicioNeg(bId){
+  const dmy=f=>{const [y,m,d]=String(f).slice(0,10).split('-');return d&&m&&y?d+'-'+m+'-'+y.slice(2):'';};
+  try{
+    const {data:c}=await sb.from('clientes').select('ultimo').eq('nombre','__INICIO_NEG__').eq('banquero_id',bId).maybeSingle();
+    if(c?.ultimo&&dmy(c.ultimo))return '📅 Inicio negocio: '+dmy(c.ultimo)+'\n';
+    const {data:r}=await sb.from('resultados').select('fecha').eq('banquero_id',bId).order('fecha',{ascending:true}).limit(1);
+    if(r&&r[0]&&dmy(r[0].fecha))return '📅 En la app desde: '+dmy(r[0].fecha)+'\n';
+  }catch{}
+  return '';
+}
 async function saveFoAcum(){const val=parseFloat(document.getElementById('IFO-acum').value);if(isNaN(val)||val<0)return toast('Monto inválido',true);const bIdFA=await getBID();await sb.from('clientes').upsert({nombre:'__FONDO_ACUM__',ultimo:val.toFixed(2),banquero_id:bIdFA},{onConflict:'nombre,banquero_id'});document.getElementById('IFO-acum').value='';toast('✓ Acumulado previo: '+val.toFixed(2)+' CUP');await loadFo();}
 async function delFoSel(){const ids=Array.from(document.querySelectorAll('.fo-chk:checked')).map(c=>parseInt(c.dataset.id));if(!ids.length)return toast('Selecciona movimientos',true);if(!confirm('¿Eliminar '+ids.length+'?'))return;const bIdFS=await getBID();if(!bIdFS)return toast('Sesión sin banquero',true);await sb.from('fondo_movimientos').delete().in('id',ids).eq('banquero_id',bIdFS);toast(ids.length+' eliminados');await loadFo();}
 async function delFoTodo(){if(!confirm('¿Borrar TODOS los movimientos?'))return;const bIdFT=await getBID();if(!bIdFT)return toast('Sesión sin banquero',true);await sb.from('fondo_movimientos').delete().eq('banquero_id',bIdFT);toast('Borrado');await loadFo();}
@@ -4077,22 +4166,26 @@ async function loadHistorialComision(recId){
 
 // ── WALLET RECOLECTORES ──
 async function calcWalletSaldo(recId){
-  // Saldo = Σ(rec - comision - premios) - entregas + recargas
+  // Saldo = Σ(vendido - comision - premios) de cada cierre - entregas + recargas
   const recData=_RC[recId];
-  const com=parseFloat(recData?.comision||15)/100;
-  const [{data:rows},{data:movs},{data:jjHoy}]=await Promise.all([
-    sb.rpc('historial_recolector',{p_recolector_id:recId}),
+  const com=_rateSrv(recData?.comision)/100;// % ACTUAL: solo para lo que aún no se cerró
+  const bIdW=banqueroId||await getBID()||'';
+  const [{data:fotos,error:eF},{data:movs},{data:jjHoy}]=await Promise.all([
+    // Fotos de cada cierre (migración 05): % y comisión que se cobraron EN ESE MOMENTO
+    sb.schema('banca').from('cierre_recolector').select('vendido,comision,premios').eq('recolector_id',recId).eq('banquero_id',bIdW),
     sb.schema('banca').rpc('movimientos_recolector',{p_recolector_id:recId}),
-    sb.from('jugadas').select('monto').eq('recolector_id',recId).is('dia_cierre',null).eq('banquero_id',banqueroId||'')
+    sb.from('jugadas').select('monto').eq('recolector_id',recId).is('dia_cierre',null).eq('banquero_id',bIdW)
   ]);
-  // Días cerrados: rec - comision - premios
   let totalNeto=0;
-  (rows||[]).forEach(r=>{
-    const rec=parseFloat(r.total_rec||0);
-    const prem=parseFloat(r.total_prem||0);
-    const comI=fx(rec*com);
-    totalNeto=fx(totalNeto+rec-comI-prem);
-  });
+  if(!eF){
+    (fotos||[]).forEach(f=>{totalNeto=fx(totalNeto+parseFloat(f.vendido||0)-parseFloat(f.comision||0)-parseFloat(f.premios||0));});
+  }else{
+    // Respaldo (tabla aún no creada): historial devuelve 1 fila por sesión con el vendido del DÍA repetido
+    // → tomar el vendido una vez por día y sumar los premios de cada sesión.
+    const {data:rows}=await sb.rpc('historial_recolector',{p_recolector_id:recId});
+    const pd={};(rows||[]).forEach(r=>{if(!pd[r.dia_cierre])pd[r.dia_cierre]={rec:parseFloat(r.total_rec||0),prem:0};pd[r.dia_cierre].prem=fx(pd[r.dia_cierre].prem+parseFloat(r.total_prem||0));});
+    Object.values(pd).forEach(d=>{totalNeto=fx(totalNeto+d.rec-fx(d.rec*com)-d.prem);});
+  }
   // Jugadas sin cerrar de hoy (solo rec, sin resultado aún)
   (jjHoy||[]).forEach(j=>{
     const rec=parseFloat(j.monto);
@@ -4203,7 +4296,7 @@ async function genRec(){
   div.textContent='⏳ Generando...';
   const rec=await sb.schema('banca').from('recolectores').select('nombre,username,comision').eq('id',rid).maybeSingle();
   const rData=rec.data||{};
-  const com=parseFloat(rData.comision||15);
+  const com=_rateSrv(rData.comision);
   const nombre=rData.nombre||rData.username||'Recolector';
   const bIdRR=banqueroId||(await getBID())||'';
   let qJ=sb.from('jugadas').select('*').eq('recolector_id',rid).eq('banquero_id',bIdRR).not('dia_cierre','is',null).order('dia_cierre',{ascending:true});
@@ -4577,7 +4670,7 @@ function togAudit(id){
 
 async function getDia(fecha){const bId=await getBID();let qD=sb.from('jugadas').select('*').eq('fecha',fecha);if(bId)qD=qD.eq('banquero_id',bId);if(rol==='recolector'&&recId)qD=qD.eq('recolector_id',recId);const {data:jjs}=await qD;const {data:res}=await sb.from('resultados').select('*').eq('fecha',fecha).eq('banquero_id',bId||'').order('sesion',{ascending:true}).limit(1).maybeSingle();const jj=jjs||[];const pick=res?.pick;const gan=pick?jj.filter(j=>j.pick===pick):[];const rec=fx(jj.reduce((s,j)=>s+parseFloat(j.monto),0));const prem=fx(gan.reduce((s,j)=>s+(parseFloat(j.monto)*PAGO),0));// Usar comision del cierre si existe, si no calcular estimado por recolector
 const com=res?.comision_rec!=null?fx(parseFloat(res.comision_rec)):fx(rec*COM);return{jj,gan,rec,prem,com,ganancia:fx(rec-com-prem),res,pick};}
-function txtD(fecha,d,recNombre){const s='─'.repeat(40);const recLin=recNombre?'Recolector: '+recNombre+'\n':'';let t='BANCO DE BOLITA · FLORIDA PICK 3\n'+s+'\nFecha: '+fmtF(fecha)+'\n'+recLin+s+'\nJUGADAS ('+d.jj.length+')\n';if(!d.jj.length)t+='  Sin jugadas\n';else d.jj.forEach(j=>{t+='  '+j.cliente.padEnd(18)+' Pick '+j.pick+'  '+parseFloat(j.monto).toFixed(2).padStart(8)+' CUP\n';});t+=s+'\n';if(d.res){t+='NÚMERO GANADOR: '+d.res.numero+'  (Pick: '+d.pick+')\n'+s+'\n';if(d.gan.length){t+='GANADORES\n';const ag={};d.gan.forEach(j=>{if(!ag[j.cliente])ag[j.cliente]=[];ag[j.cliente].push(j);});Object.entries(ag).forEach(([n,arr])=>{const p=fx(arr.reduce((s2,j)=>s2+(parseFloat(j.monto)*PAGO),0));t+='  '+n.padEnd(18)+p.toFixed(2).padStart(10)+' CUP\n';});}else t+='GANADORES: Ninguno\n';t+=s+'\nTotal recolectado:       '+d.rec.toFixed(2).padStart(10)+' CUP\nComisión recolector:     '+d.com.toFixed(2).padStart(10)+' CUP\nPremios jugadores:      -'+d.prem.toFixed(2).padStart(10)+' CUP\n'+s+'\n'+(d.ganancia>=0?'GANANCIA BANQUERO:      +':'PÉRDIDA BANQUERO:        ')+d.ganancia.toFixed(2).padStart(10)+' CUP\n';}else t+='RESULTADO: Pendiente\n'+s+'\nTotal recolectado:       '+d.rec.toFixed(2).padStart(10)+' CUP\n';return t;}
+function txtD(fecha,d,recNombre){const s='─'.repeat(40);const recLin=recNombre?'Recolector: '+recNombre+'\n':'';let t='BANCO DE BOLITA · FLORIDA PICK 3\n'+s+'\nFecha: '+fmtF(fecha)+'\n'+recLin+s+'\nJUGADAS ('+d.jj.length+')\n';if(!d.jj.length)t+='  Sin jugadas\n';else d.jj.forEach(j=>{t+='  '+j.cliente.padEnd(18)+' Pick '+j.pick+'  '+parseFloat(j.monto).toFixed(2).padStart(8)+' CUP\n';});t+=s+'\n';if(d.res){t+='NÚMERO GANADOR: '+d.res.numero+'  (Pick: '+d.pick+')\n'+s+'\n';if(d.gan.length){t+='GANADORES\n';const ag={};d.gan.forEach(j=>{if(!ag[j.cliente])ag[j.cliente]=[];ag[j.cliente].push(j);});Object.entries(ag).forEach(([n,arr])=>{const p=fx(arr.reduce((s2,j)=>s2+(parseFloat(j.monto)*PAGO),0));t+='  '+n.padEnd(18)+p.toFixed(2).padStart(10)+' CUP\n';});}else t+='GANADORES: Ninguno\n';t+=s+'\nTotal recolectado:       '+d.rec.toFixed(2).padStart(10)+' CUP\nComisión recolector:     '+d.com.toFixed(2).padStart(10)+' CUP\nPremios jugadores:      -'+d.prem.toFixed(2).padStart(10)+' CUP\n'+s+'\n'+(d.ganancia>=0?'GANANCIA BANQUERO:      +':'PÉRDIDA BANQUERO:        ')+d.ganancia.toFixed(2).padStart(10)+' CUP\n'+txtCuentaRec(d.porRec);}else t+='RESULTADO: Pendiente\n'+s+'\nTotal recolectado:       '+d.rec.toFixed(2).padStart(10)+' CUP\n';return t;}
 
 // ── EXPORTAR CON FILTRO DE RECOLECTOR ──
 async function cargarSelExpRec(){
@@ -4606,25 +4699,54 @@ function recargarExportar(){
   else if(txt==='mes')genM();
 }
 
+// Cuenta de UN día para Exportar, con las DOS sesiones: cada jugada se compara con el número de SU sesión.
+// Comisión = foto del cierre (lo cobrado) o, si no hay, monto × % actual. Sin recolectores → comisión 0.
+function calcDiaExp(jj,ress,fotos,fecha){
+  const ord=['dia','noche'];
+  const rs=(ress||[]).slice().sort((a,b)=>ord.indexOf(a.sesion||'dia')-ord.indexOf(b.sesion||'dia'));
+  const pickSes={};rs.forEach(r=>{pickSes[r.sesion||'dia']=r.pick;});
+  const gan=jj.filter(j=>{const pk=pickSes[j.sesion||'dia'];return pk!=null&&j.pick===pk;});
+  const rec=fx(jj.reduce((s2,j)=>s2+parseFloat(j.monto),0));
+  const prem=fx(gan.reduce((s2,j)=>s2+(parseFloat(j.monto)*PAGO),0));
+  const grp={};jj.filter(j=>j.recolector_id).forEach(j=>{const k=j.recolector_id+'|'+(j.sesion||'dia');grp[k]=fx((grp[k]||0)+parseFloat(j.monto));});
+  const porRec={};const _pr=k=>porRec[k]=porRec[k]||{monto:0,com:0,prem:0};
+  jj.forEach(j=>{const r=_pr(j.recolector_id||'_d');r.monto=fx(r.monto+parseFloat(j.monto));});
+  gan.forEach(j=>{const r=_pr(j.recolector_id||'_d');r.prem=fx(r.prem+parseFloat(j.monto)*PAGO);});
+  const com=fx(Object.entries(grp).reduce((s2,[k,m])=>{const [rid,ses]=k.split('|');const f=fotos&&fotos[rid+'|'+fecha+'|'+ses];
+    const c=f&&pickSes[ses]!=null?parseFloat(f.comision):m*(_rateSrv(_RC[rid]?.comision)/100);_pr(rid).com=fx(_pr(rid).com+c);return s2+c;},0));
+  const res=rs.length?{numero:rs.length===1?rs[0].numero:rs.map(r=>(r.sesion==='noche'?'Noche ':'Día ')+r.numero).join(' · ')}:null;
+  return{jj,gan,rec,prem,com,ganancia:fx(rec-com-prem),res,pick:rs.map(r=>r.pick).join(' / '),porRec};
+}
+// Suma la cuenta por recolector de un día (o) en el acumulado (ac)
+function acCuentaRec(ac,o){Object.entries(o||{}).forEach(([k,r])=>{const a=ac[k]=ac[k]||{monto:0,com:0,prem:0};a.monto=fx(a.monto+r.monto);a.com=fx(a.com+r.com);a.prem=fx(a.prem+r.prem);});return ac;}
+// Sección 'CUENTA POR RECOLECTOR' para Exportar (texto plano, mismo estilo). '' si no hubo recolectores.
+function txtCuentaRec(pr){
+  const ks=Object.keys(pr||{}).filter(k=>k!=='_d');if(!ks.length)return '';
+  const s='─'.repeat(40),sg=v=>(v>0?'+':v<0?'-':'')+Math.abs(v).toFixed(2);
+  const L=(lbl,v)=>'    '+lbl.padEnd(12)+v.padStart(12)+' CUP\n';
+  let t=s+'\nCUENTA POR RECOLECTOR\n';let tot=0;
+  ks.sort((a,b)=>String(_RC[a]?.nombre||'').localeCompare(String(_RC[b]?.nombre||''))).concat(pr._d?['_d']:[]).forEach(k=>{
+    const r=pr[k],d=k==='_d',neto=fx(r.monto-r.com-r.prem);tot=fx(tot+neto);
+    const pct=r.monto>0?+(r.com/r.monto*100).toFixed(2):0;
+    t+='  '+(d?'DIRECTO (sin recolector)':String(_RC[k]?.nombre||_RC[k]?.username||'Recolector').toUpperCase()+' ('+pct+'%)')+'\n';
+    const ng=v=>v?'-'+v.toFixed(2):'0.00';t+=L('Vendió',r.monto.toFixed(2));if(!d)t+=L('Comisión',ng(r.com));t+=L('Premios',ng(r.prem))+L('Al fondo',sg(neto));
+  });
+  return t+s+'\nTOTAL AL FONDO:         '+sg(tot).padStart(12)+' CUP\n';
+}
+// Fotos de cierre por recolector en un rango (fecha exacta o 'YYYY-MM%'): {rec|fecha|sesion:{comision}}
+async function fotosRango(bId,fechaOLike){
+  try{let q=sb.schema('banca').from('cierre_recolector').select('fecha,sesion,recolector_id,comision').eq('banquero_id',bId);
+    q=fechaOLike.endsWith('%')?q.like('fecha',fechaOLike):q.eq('fecha',fechaOLike);
+    const {data,error}=await q;if(error||!data)return null;const m={};data.forEach(f=>{m[f.recolector_id+'|'+f.fecha+'|'+f.sesion]=f;});return m;
+  }catch{return null;}
+}
 async function getDiaFiltrado(fecha,rid){
   const bId=await getBID();
   if(!bId)return{jj:[],res:null,gan:[],rec:0,prem:0,com:0,ganancia:0,pick:''};
   let qJ=sb.from('jugadas').select('*').eq('fecha',fecha).eq('banquero_id',bId);
   if(rid)qJ=qJ.eq('recolector_id',rid);
-  else qJ=qJ; // todos
-  const {data:jjs}=await qJ;
-  const {data:res}=await sb.from('resultados').select('*').eq('fecha',fecha).eq('banquero_id',bId||'').order('sesion',{ascending:true}).limit(1).maybeSingle();
-  const jj=jjs||[];
-  const pick=res?.pick;
-  const gan=pick?jj.filter(j=>j.pick===pick):[];
-  const rec=fx(jj.reduce((s,j)=>s+parseFloat(j.monto),0));
-  const prem=fx(gan.reduce((s,j)=>s+(parseFloat(j.monto)*PAGO),0));
-  // Calcular comision por tasa individual de cada recolector
-  const com=fx(jj.filter(j=>j.recolector_id).reduce((s,j)=>{
-    const rate=parseFloat(_RC[j.recolector_id]?.comision||COM*100);
-    return s+parseFloat(j.monto)*(rate/100);
-  },0))||fx(rec*COM);
-  return{jj,gan,rec,prem,com,ganancia:fx(rec-com-prem),res,pick};
+  const [{data:jjs},{data:ress},fotos]=await Promise.all([qJ,sb.from('resultados').select('*').eq('fecha',fecha).eq('banquero_id',bId),fotosRango(bId,fecha)]);
+  return calcDiaExp(jjs||[],ress||[],fotos,fecha);
 }
 
 async function genD(){
@@ -4634,9 +4756,9 @@ async function genD(){
   document.getElementById('PD').textContent=txtD(f,d,rid?(_RC[rid]?.nombre||rid):'');
 }
 async function borrarDia(){const f=document.getElementById('EFD').value;if(!f)return toast('Selecciona una fecha',true);if(!confirm('¿Borrar TODO el día '+fmtF(f)+'?'))return;await eliminarDiaCompleto(f);toast('Día borrado');await genD();}
-async function genS(){const ref=document.getElementById('EFS').value;if(!ref)return;const rid=document.getElementById('EXP-REC')?.value||'';const dt=new Date(ref+'T12:00:00');const lu=new Date(dt);lu.setDate(dt.getDate()-((dt.getDay()+6)%7));const dias=[];for(let i=0;i<7;i++){const d2=new Date(lu);d2.setDate(lu.getDate()+i);dias.push(d2.toISOString().substring(0,10));}const s='─'.repeat(40);const recLbl=rid&&_RC[rid]?' · '+(_RC[rid].nombre||_RC[rid].username):'';let txt='BANCO DE BOLITA · REPORTE SEMANAL'+recLbl+'\n'+s+'\nSemana: '+fmtF(dias[0])+' al '+fmtF(dias[6])+'\n'+s+'\n';let tR=0,tP=0,tC=0,tG=0;for(const f of dias){const d=await getDiaFiltrado(f,rid);tR+=d.rec;tP+=d.prem;tC+=d.com;tG+=d.ganancia;txt+=fmtF(f)+'\n';if(!d.jj.length){txt+='  Sin actividad\n\n';continue;}txt+='  J:'+d.jj.length+' Rec:'+d.rec.toFixed(2)+' Prem:'+d.prem.toFixed(2)+' Bal:'+(d.ganancia>=0?'+':'')+d.ganancia.toFixed(2)+' CUP\n'+(d.res?'  Número: '+d.res.numero+' Gan: '+d.gan.length+'\n':'')+'\n';}txt+=s+'\nRESUMEN Rec:'+fx(tR).toFixed(2)+' Com:'+fx(tC).toFixed(2)+' Prem:'+fx(tP).toFixed(2)+'\n'+(tG>=0?'GANANCIA: +':'PÉRDIDA:  ')+fx(tG).toFixed(2)+' CUP\n';document.getElementById('PS').textContent=txt;}
+async function genS(){const ref=document.getElementById('EFS').value;if(!ref)return;const rid=document.getElementById('EXP-REC')?.value||'';const dt=new Date(ref+'T12:00:00');const lu=new Date(dt);lu.setDate(dt.getDate()-((dt.getDay()+6)%7));const dias=[];for(let i=0;i<7;i++){const d2=new Date(lu);d2.setDate(lu.getDate()+i);dias.push(d2.toISOString().substring(0,10));}const s='─'.repeat(40);const recLbl=rid&&_RC[rid]?' · '+(_RC[rid].nombre||_RC[rid].username):'';let txt='BANCO DE BOLITA · REPORTE SEMANAL'+recLbl+'\n'+s+'\nSemana: '+fmtF(dias[0])+' al '+fmtF(dias[6])+'\n'+s+'\n';let tR=0,tP=0,tC=0,tG=0;const acS={};for(const f of dias){const d=await getDiaFiltrado(f,rid);acCuentaRec(acS,d.porRec);tR+=d.rec;tP+=d.prem;tC+=d.com;tG+=d.ganancia;txt+=fmtF(f)+'\n';if(!d.jj.length){txt+='  Sin actividad\n\n';continue;}txt+='  J:'+d.jj.length+' Rec:'+d.rec.toFixed(2)+' Prem:'+d.prem.toFixed(2)+' Bal:'+(d.ganancia>=0?'+':'')+d.ganancia.toFixed(2)+' CUP\n'+(d.res?'  Número: '+d.res.numero+' Gan: '+d.gan.length+'\n':'')+'\n';}txt+=s+'\nRESUMEN Rec:'+fx(tR).toFixed(2)+' Com:'+fx(tC).toFixed(2)+' Prem:'+fx(tP).toFixed(2)+'\n'+(tG>=0?'GANANCIA: +':'PÉRDIDA:  ')+fx(tG).toFixed(2)+' CUP\n'+txtCuentaRec(acS);document.getElementById('PS').textContent=txt;}
 async function borrarSemana(){const ref=document.getElementById('EFS').value;if(!ref)return toast('Selecciona una fecha',true);const dt=new Date(ref+'T12:00:00');const lu=new Date(dt);lu.setDate(dt.getDate()-((dt.getDay()+6)%7));const dias=[];for(let i=0;i<7;i++){const d2=new Date(lu);d2.setDate(lu.getDate()+i);dias.push(d2.toISOString().substring(0,10));}if(!confirm('¿Borrar semana '+fmtF(dias[0])+' al '+fmtF(dias[6])+'?'))return;for(const f of dias)await eliminarDiaCompleto(f);toast('Semana borrada');await genS();}
-async function genM(){const mes=document.getElementById('EFM').value;if(!mes)return;const rid=document.getElementById('EXP-REC')?.value||'';const bIdM=await getBID();if(!bIdM){toast('Sesión sin banquero',true);return;}let qM=sb.from('jugadas').select('*').like('fecha',mes+'%').eq('banquero_id',bIdM);if(rid)qM=qM.eq('recolector_id',rid);const {data:jM}=await qM;const {data:rM}=await sb.from('resultados').select('*').like('fecha',mes+'%').eq('banquero_id',bIdM);const fechas=[...new Set((jM||[]).map(j=>j.fecha))].sort();const [y,m]=mes.split('-');const mn=['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];const s='─'.repeat(40);const recLblM=rid&&_RC[rid]?' · '+(_RC[rid].nombre||_RC[rid].username):'';let txt='BANCO DE BOLITA · REPORTE MENSUAL'+recLblM+'\n'+s+'\nMes: '+mn[+m-1]+' '+y+'\n'+s+'\n';let tR=0,tP=0,tC=0,tG=0;for(const f of fechas){const jj=(jM||[]).filter(j=>j.fecha===f);const res=(rM||[]).find(r=>r.fecha===f);const pick=res?.pick;const gan=pick?jj.filter(j=>j.pick===pick):[];const rec=fx(jj.reduce((s2,j)=>s2+parseFloat(j.monto),0));const prem=fx(gan.reduce((s2,j)=>s2+(parseFloat(j.monto)*PAGO),0));const com=res?.comision_rec!=null?fx(parseFloat(res.comision_rec)):fx(rec*COM);const bal=fx(rec-com-prem);tR+=rec;tP+=prem;tC+=com;tG+=bal;txt+=fmtF(f).padEnd(14)+' J:'+String(jj.length).padStart(3)+' Rec:'+rec.toFixed(2).padStart(8)+' Bal:'+(bal>=0?'+':'')+bal.toFixed(2)+' CUP'+(res?' N°:'+res.numero:' Pendiente')+'\n';}if(!fechas.length)txt+='  Sin actividad\n';txt+=s+'\nDías: '+fechas.length+' Rec:'+fx(tR).toFixed(2)+' Com:'+fx(tC).toFixed(2)+' Prem:'+fx(tP).toFixed(2)+'\n'+(tG>=0?'GANANCIA: +':'PÉRDIDA:  ')+fx(tG).toFixed(2)+' CUP\n';document.getElementById('PM').textContent=txt;}
+async function genM(){const mes=document.getElementById('EFM').value;if(!mes)return;const rid=document.getElementById('EXP-REC')?.value||'';const bIdM=await getBID();if(!bIdM){toast('Sesión sin banquero',true);return;}let qM=sb.from('jugadas').select('*').like('fecha',mes+'%').eq('banquero_id',bIdM);if(rid)qM=qM.eq('recolector_id',rid);const {data:jM}=await qM;const [{data:rM},fotosM]=await Promise.all([sb.from('resultados').select('*').like('fecha',mes+'%').eq('banquero_id',bIdM),fotosRango(bIdM,mes+'%')]);const fechas=[...new Set((jM||[]).map(j=>j.fecha))].sort();const [y,m]=mes.split('-');const mn=['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];const s='─'.repeat(40);const recLblM=rid&&_RC[rid]?' · '+(_RC[rid].nombre||_RC[rid].username):'';const acM={};let txt='BANCO DE BOLITA · REPORTE MENSUAL'+recLblM+'\n'+s+'\nMes: '+mn[+m-1]+' '+y+'\n'+s+'\n';let tR=0,tP=0,tC=0,tG=0;for(const f of fechas){const jj=(jM||[]).filter(j=>j.fecha===f);const dM=calcDiaExp(jj,(rM||[]).filter(r=>r.fecha===f),fotosM,f);if(dM.res)acCuentaRec(acM,dM.porRec);const res=dM.res;const rec=dM.rec,prem=dM.prem,com=dM.com,bal=dM.ganancia;tR+=rec;tP+=prem;tC+=com;tG+=bal;txt+=fmtF(f).padEnd(14)+' J:'+String(jj.length).padStart(3)+' Rec:'+rec.toFixed(2).padStart(8)+' Bal:'+(bal>=0?'+':'')+bal.toFixed(2)+' CUP'+(res?' N°:'+res.numero:' Pendiente')+'\n';}if(!fechas.length)txt+='  Sin actividad\n';txt+=s+'\nDías: '+fechas.length+' Rec:'+fx(tR).toFixed(2)+' Com:'+fx(tC).toFixed(2)+' Prem:'+fx(tP).toFixed(2)+'\n'+(tG>=0?'GANANCIA: +':'PÉRDIDA:  ')+fx(tG).toFixed(2)+' CUP\n'+txtCuentaRec(acM);document.getElementById('PM').textContent=txt;}
 async function borrarMes(){const mes=document.getElementById('EFM').value;if(!mes)return toast('Selecciona un mes',true);const [y,m]=mes.split('-');const mn=['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];if(!confirm('¿Borrar mes de '+mn[+m-1]+' '+y+'?'))return;const bIdBM=await getBID();if(!bIdBM){toast('Sesión sin banquero',true);return;}const {data:rM}=await sb.from('resultados').select('fecha').like('fecha',mes+'%').eq('banquero_id',bIdBM);const {data:jM}=await sb.from('jugadas').select('fecha').like('fecha',mes+'%').eq('banquero_id',bIdBM);const fechas=[...new Set([...(rM||[]).map(r=>r.fecha),...(jM||[]).map(j=>j.fecha)])];for(const f of fechas)await eliminarDiaCompleto(f);toast('Mes borrado');await genM();}
 async function dlC(tipo){let csv='Fecha,Cliente,Pick,Decena,Numero,Monto CUP,Premio si gana,Gano,Hora\n',nombre='jugadas-'+tipo;const rid2=document.getElementById('EXP-REC')?.value||'';const bIdDL=await getBID();if(!bIdDL){toast('Sesión sin banquero',true);return;}const rows=async(f)=>{let qjj=sb.from('jugadas').select('*').eq('fecha',f).eq('banquero_id',bIdDL);if(rid2)qjj=qjj.eq('recolector_id',rid2);const {data:jjs}=await qjj;const {data:res}=await sb.from('resultados').select('pick').eq('fecha',f).eq('banquero_id',bIdDL).maybeSingle();const pick=res?.pick;return(jjs||[]).map(j=>{const g=pick&&j.pick===pick?'SI':'NO';return j.fecha+','+j.cliente+','+j.pick+','+j.decena+','+j.numero+','+parseFloat(j.monto).toFixed(2)+','+(g==='SI'?(parseFloat(j.monto)*PAGO).toFixed(2):'0')+','+g+','+(j.hora||'')+'\n';}).join('');};if(tipo==='dia'){const f=document.getElementById('EFD').value;csv+=await rows(f);nombre+='-'+f;}else if(tipo==='semana'){const ref=document.getElementById('EFS').value;const dt=new Date(ref+'T12:00:00');const lu=new Date(dt);lu.setDate(dt.getDate()-((dt.getDay()+6)%7));for(let i=0;i<7;i++){const d2=new Date(lu);d2.setDate(lu.getDate()+i);csv+=await rows(d2.toISOString().substring(0,10));}nombre+='-'+ref;}else{const mes=document.getElementById('EFM').value;const {data:jM}=await sb.from('jugadas').select('fecha').like('fecha',mes+'%').eq('banquero_id',bIdDL);const ff=[...new Set((jM||[]).map(j=>j.fecha))];for(const f of ff)csv+=await rows(f);nombre+='-'+mes;}  if(tipo==='recolector'){
     const rid=document.getElementById('EFR').value;
