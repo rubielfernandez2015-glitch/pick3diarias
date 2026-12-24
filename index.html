@@ -1027,10 +1027,19 @@ textarea{resize:vertical;min-height:50px;}
       <div style="font-family:'Bebas Neue';font-size:14px;letter-spacing:2px;color:var(--d);margin-bottom:.75rem;">+ Nuevo Recolector</div>
       <label>Nombre</label>
       <input type="text" id="NR-nombre" placeholder="Nombre del recolector...">
+      <div style="display:flex;align-items:center;gap:10px;margin-top:.6rem;background:var(--b3);border:1px solid var(--br);border-radius:8px;padding:10px 12px;cursor:pointer;" onclick="document.getElementById('NR-sinapp').click();">
+        <div style="flex:1;">
+          <div style="font-size:12px;font-weight:700;color:var(--tx);">📋 No usará la app</div>
+          <div style="font-size:10px;color:var(--t3);margin-top:2px;">Tú registras sus jugadas. Sin usuario ni contraseña (nadie puede entrar con esta cuenta)</div>
+        </div>
+        <input type="checkbox" id="NR-sinapp" style="width:20px;height:20px;accent-color:var(--d);cursor:pointer;" onclick="event.stopPropagation();" onchange="document.getElementById('NR-cred').style.display=this.checked?'none':'block';">
+      </div>
+      <div id="NR-cred">
       <label>Usuario <span style="font-size:9px;color:var(--t3);">(para iniciar sesión)</span></label>
       <input type="text" id="NR-usuario" placeholder="ej: maria" autocomplete="off" oninput="this.value=this.value.toLowerCase().replace(/\s/g,'')">
       <label>Contraseña</label>
       <input type="password" id="NR-pass" placeholder="Contraseña del recolector...">
+      </div>
       <label>Comisión %</label>
       <input type="number" id="NR-com" value="15" min="0" max="100" step="0.5">
       <div style="display:flex;align-items:center;gap:10px;margin-top:.6rem;background:var(--b3);border:1px solid var(--br);border-radius:8px;padding:10px 12px;cursor:pointer;" onclick="document.getElementById('NR-noche').click();">
@@ -3783,6 +3792,7 @@ async function delFoTodo(){if(!confirm('¿Borrar TODOS los movimientos?'))return
 
 
 // ── GESTIÓN EQUIPO DE RECOLECTORES ──
+const SINAPP_PFX='sinapp-'; // usuario interno de recolectores que no usan la app (los registra el banquero)
 function renderRecCard(r){
   const color=r.activo?'color:var(--vc)':'color:var(--rc)';
   const estado=r.activo?'Activo':'Inactivo';
@@ -3793,7 +3803,7 @@ function renderRecCard(r){
   return '<div class="RGI" id="rcard-'+r.id+'" data-id="'+r.id+'">'
     +'<div style="flex:1;">'
     +'<div style="font-weight:700;font-size:14px;color:var(--tx);">'+esc(r.nombre||r.username)+'</div>'
-    +'<div style="font-size:10px;color:var(--t3);margin-top:2px;">@'+esc(r.username)
+    +'<div style="font-size:10px;color:var(--t3);margin-top:2px;">'+((r.username||'').startsWith(SINAPP_PFX)?'<span style="color:var(--dc);">📋 Sin app</span>':'@'+esc(r.username))
     +' &nbsp;·&nbsp; Com: <span style="color:var(--d);">'+r.comision+'%</span>'
     +' &nbsp;·&nbsp; <span style="'+color+'">'+estado+'</span>'
     +nocheBadge
@@ -3836,14 +3846,19 @@ async function loadRecolectores(){
 
 async function crearRecolector(){
   const nombre=document.getElementById('NR-nombre').value.trim();
-  const usuario=document.getElementById('NR-usuario').value.trim().toLowerCase();
-  const pass=document.getElementById('NR-pass').value;
+  const sinApp=document.getElementById('NR-sinapp')?.checked||false;
+  // Sin app: usuario interno + contraseña aleatoria de 256 bits que nunca se muestra ni se guarda → nadie puede entrar
+  const _rnd=n=>Array.from(crypto.getRandomValues(new Uint8Array(n))).map(b=>b.toString(16).padStart(2,'0')).join('');
+  const usuario=sinApp?SINAPP_PFX+_rnd(4):document.getElementById('NR-usuario').value.trim().toLowerCase();
+  const pass=sinApp?_rnd(32):document.getElementById('NR-pass').value;
   const com=parseFloat(document.getElementById('NR-com').value);
   const noche=document.getElementById('NR-noche')?.checked||false;
   const errDiv=document.getElementById('NR-error');
   const showErr=msg=>{errDiv.textContent=msg;errDiv.style.display='block';};
   errDiv.style.display='none';
-  if(!nombre||!usuario||!pass)return showErr('Completa nombre, usuario y contraseña');
+  if(!nombre)return showErr('Completa el nombre');
+  if(!sinApp&&(!usuario||!pass))return showErr('Completa nombre, usuario y contraseña');
+  if(!sinApp&&usuario.startsWith(SINAPP_PFX))return showErr('Ese usuario está reservado. Elige otro.');
   if(pass.length<4)return showErr('Contraseña mínimo 4 caracteres');
   if(isNaN(com)||com<0||com>100)return showErr('Comisión inválida');
   const hash=await hashPass(pass);
@@ -3862,7 +3877,9 @@ async function crearRecolector(){
   ['NR-nombre','NR-usuario','NR-pass'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
   document.getElementById('NR-com').value='15';
   const nEl=document.getElementById('NR-noche');if(nEl)nEl.checked=false;
-  audit('CREAR_RECOLECTOR',{username:usuario,nombre,comision:com,sesion_noche:noche},newRec?.id||null);
+  const saEl=document.getElementById('NR-sinapp');if(saEl)saEl.checked=false;
+  document.getElementById('NR-cred').style.display='block';
+  audit('CREAR_RECOLECTOR',{username:usuario,nombre,comision:com,sesion_noche:noche,sin_app:sinApp},newRec?.id||null);
   toast('✓ Recolector '+nombre+' creado'+(noche?' · Trabaja noche 🌙':''));
   loadRecolectores();
 }
