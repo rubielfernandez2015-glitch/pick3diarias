@@ -3954,7 +3954,7 @@ async function comRecPorDia(){
   }catch{return null;}
 }
 // ── GUÍA DE PRIMEROS PASOS (banquero) · mismo formato que la de Karma Bar ──
-// Obligatoria la primera vez. En 📊 Resumen se muestran SOLO los pasos, en orden: hechos ✓, el de ahora con un
+// Obligatoria la primera vez. Solo pasos de CONFIGURACIÓN (no obliga a registrar jugadas ni aplicar resultado). En 📊 Resumen se muestran SOLO los pasos, en orden: hechos ✓, el de ahora con un
 // botón dorado que lleva directo, los siguientes 🔒. En las demás pantallas, una franja ARRIBA dice el paso de
 // ahora (si ya está en esa pantalla, qué tocar; si no, "Ir →"). Cada paso se marca solo con los datos de SU banca;
 // al completarlo avisa el siguiente y sube arriba. Al final: "🎉 Tu banca está configurada" → Listo.
@@ -3971,24 +3971,18 @@ function pasosGuia(){
     {id:'noche',ico:'🌙',titulo:'¿Juegas también la Noche?',btn:'🌙 Sí, juego Noche →',tab:'recolectores',ancla:'lista-recolectores',alt:{txt:'Solo juego Día',k:'soloDia'},oculto:!!r.sinRec,
       texto:'La Noche <b>no se activa en tu cuenta</b>, sino <b>en cada recolector</b>. En la lista de tu equipo toca <b>Editar</b> en cada recolector que trabaje la Noche, marca <b>🌙 Trabaja sesión noche</b> y guarda. Así podrás registrar las <b>2 sesiones del día</b> (Día y Noche). Si solo juegas Día, toca <b>Solo juego Día</b>.'},
     {id:'modo',ico:'🎯',titulo:'Elige cómo se pone el número',tab:'ajustes',aj:'resultado',
-      texto:'Elige <b>automático</b> (la app busca el número de Florida sola) o <b>manual</b> (lo pones tú) y guarda.'},
-    {id:'jug',ico:'📝',titulo:'Registra tus primeras jugadas',tab:'registrar',
-      texto:'Arriba elige el <b>recolector</b> (el cliente queda con su nombre) y anota por <b>Foto</b>, <b>Texto</b> (pega el WhatsApp) o a mano. Para clientes tuyos deja <b>👑 Admin</b>.'},
-    {id:'res',ico:'🏁',titulo:'Aplica el número del sorteo',tab:'resultado',
-      texto:'Cuando salga el número, aplícalo aquí. Verás la <b>Cuenta por recolector</b> y podrás copiar el <b>Resumen para WhatsApp</b>.'}
+      texto:'Elige <b>automático</b> (la app busca el número de Florida sola) o <b>manual</b> (lo pones tú) y guarda.'}
   ].filter(p=>!p.oculto);
 }
 async function estadoGuia(){
   const b=_guia.bId,r=_guia.resp,c=async q=>{try{const {count}=await q;return count||0;}catch{return 0;}};
-  const [fb,nRec,nNoche,nAj,nJ,nR]=await Promise.all([
+  const [fb,nRec,nNoche,nAj]=await Promise.all([
     sb.from('clientes').select('ultimo').eq('nombre','__FONDO_BASE__').eq('banquero_id',b).maybeSingle().then(x=>x.data,()=>null),
     c(sb.schema('banca').from('recolectores').select('id',{count:'exact',head:true}).eq('banquero_id',b)),
     c(sb.schema('banca').from('recolectores').select('id',{count:'exact',head:true}).eq('banquero_id',b).eq('activo',true).eq('sesion_noche',true)),
-    c(sb.from('banquero_ajustes').select('banquero_id',{count:'exact',head:true}).eq('banquero_id',b)),
-    c(sb.from('jugadas').select('id',{count:'exact',head:true}).eq('banquero_id',b)),
-    c(sb.from('resultados').select('fecha',{count:'exact',head:true}).eq('banquero_id',b))
+    c(sb.from('banquero_ajustes').select('banquero_id',{count:'exact',head:true}).eq('banquero_id',b))
   ]);
-  return {fondo:parseFloat(fb?.ultimo||0)>0,rec:nRec>0||!!r.sinRec,noche:nNoche>0||!!r.soloDia,modo:nAj>0,jug:nJ>0,res:nR>0};
+  return {fondo:parseFloat(fb?.ultimo||0)>0,rec:nRec>0||!!r.sinRec,noche:nNoche>0||!!r.soloDia,modo:nAj>0};
 }
 const guiaActiva=()=>!!_guia&&rol==='admin';
 async function guiaAuto(){
@@ -4072,6 +4066,7 @@ function guiaPintar(){
       (i<0
         ?'<div style="text-align:center;font-size:40px;">🎉</div><div class="CT" style="text-align:center;">Tu banca está configurada'+(nom?', '+nom:'')+'</div>'+
          '<div style="font-size:12px;color:var(--t2);text-align:center;margin-bottom:8px;">Gracias por configurar <b>La Bolita</b>. Ya puedes trabajar con todo.</div>'+filas+
+         '<div style="font-size:12px;color:var(--t2);line-height:1.5;margin-top:10px;padding:10px;background:var(--b3);border-radius:10px;">📝 Las jugadas se anotan en <b>Registrar</b> (Foto, Texto o a mano).<br>🏁 Cuando salga el número, se aplica en <b>Resultado</b> y ahí ves la cuenta por recolector.</div>'+
          '<button onclick="terminarGuia()" style="'+oro+'">✓ Listo: ir al inicio</button>'
         :'<div class="CT" style="margin-bottom:2px;">👋 Bienvenido'+(nom?', '+nom:'')+'</div>'+
          '<div style="font-size:12px;color:var(--t3);margin-bottom:8px;">Vamos a dejar tu banca lista · <b style="color:var(--tx);">Paso '+(i+1)+' de '+n+'</b> · toca el botón dorado y sigue lo que dice</div>'+
