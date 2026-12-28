@@ -1632,6 +1632,12 @@ async function startApp(r){
   if(btnCP)btnCP.style.display=rol==='recolector'?'inline-block':'none';
   const adminRecSel=document.getElementById('ADMIN-REC-SEL');
   if(adminRecSel)adminRecSel.style.display=rol==='admin'?'block':'none';
+  // Al entrar (o cambiar de cuenta sin recargar): cliente vacío y libre, selector en 👑 Admin.
+  // Si no, quedaba el cliente de la cuenta anterior (y fijo si allí se eligió un recolector).
+  {const s=document.getElementById('SEL-REC-ADM');if(s){s.value='';s.style.borderColor='';s.style.color='';s.style.fontWeight='';}
+   const n=document.getElementById('SEL-REC-NOTA');if(n)n.style.display='none';
+   const ic=document.getElementById('IC');if(ic){ic.value='';ic.readOnly=false;ic.style.color='';ic.style.fontWeight='';}
+   document.getElementById('ACL')?.classList.remove('on');}
   if(rol==='admin')setTimeout(async()=>{await cargarRecsParaRegistro();await detectarSesionActiva();await refrescarCorteActivo();iniciarScheduler();if(typeof loadJ==='function')loadJ();setTimeout(verificarCorteRegistro,800);setTimeout(guiaAuto,1800);},1200);
   if(rol==='recolector')setTimeout(async()=>{await detectarSesionActiva();await refrescarCorteActivo();setTimeout(verificarCorteRegistro,800);},1200);
   buildTabs();tick();setInterval(tick,1000);
