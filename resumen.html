@@ -158,7 +158,8 @@ function recalcular(){
     else noLeidas++;
   }
   totalJugadasAhora = n;
-  const nums = Object.keys(porNum).sort();
+  // De mayor a menor monto (los números más cargados arriba); empate → por número.
+  const nums = Object.keys(porNum).sort((a,b)=>porNum[b]-porNum[a] || a.localeCompare(b));
   const fecha = new Date().toLocaleDateString('es', {day:'2-digit',month:'2-digit',year:'numeric'});
 
   let txt = `🎯 RESUMEN DEL DÍA — ${fecha}\n`;
